@@ -6,6 +6,32 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Nested transactions.** `runInTransaction` now honors `options.db`, and `execInTransaction` is documented for it: when `db` is already a transaction client (the `tx` of an outer transaction), a nested transaction is opened inside it, which Prisma runs as a save point. An error in the nested callback rolls back only the save point, and a nested transaction that finished is still rolled back if the outer one fails. A `db` that has no `$transaction` fails with `NOT_SUPPORTED`
+- README: new "Nested transactions" and "Transaction options and `maxWait`" sections, and JSDoc on `Prisma7AdapterOptions.maxWait`
+
+### Changed
+
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.9`**
+
+---
+
+## [Unreleased] (Português)
+
+### Adicionado
+
+- **Nested transactions.** O `runInTransaction` passa a respeitar `options.db`, e o `execInTransaction` também aninha: quando `db` já é um transaction client (o `tx` de uma transaction externa), uma nested transaction é aberta dentro dele, que o Prisma executa como um savepoint. Um erro no callback aninhado desfaz só o savepoint, e uma aninhada que terminou ainda sofre rollback se a externa falhar. Um `db` sem `$transaction` falha com `NOT_SUPPORTED`
+- README: novas seções "Nested transactions" e "Opções da transaction e `maxWait`", e JSDoc no `Prisma7AdapterOptions.maxWait`
+
+### Alterado
+
+- **Peer dependency `vsrepo` elevada pra `^3.0.0-dev.9`**
+
+---
+
 ## [2.0.0-dev.6] - 2026-11-26
 
 ### Added

@@ -1434,6 +1434,120 @@ describe("VSRepoPrisma7Adapter", () => {
         });
     });
 
+    describe("nested transactions", () => {
+        /** Transaction client that, like Prisma's real one, has `$transaction` at runtime but no `$on`. */
+        function nestedTx() {
+            const inner: any = { user: createDelegate() };
+            const tx: any = { user: createDelegate(), $transaction: vi.fn(async (fn: any) => fn(inner)) };
+
+            return { tx, inner };
+        }
+
+        it("should forward maxWait from adapterOptions to prisma.$transaction", async () => {
+            const { adapter, prisma } = setup();
+            const fn = vi.fn().mockResolvedValue(undefined);
+
+            await adapter.runInTransaction(fn, { timeoutMs: 5000, adapterOptions: { maxWait: 10_000 } });
+
+            expect(prisma.$transaction).toHaveBeenCalledWith(fn, {
+                isolationLevel: undefined,
+                timeout: 5000,
+                maxWait: 10_000,
+            });
+        });
+
+        it("should open a nested transaction in db when it's already a transaction client", async () => {
+            const { adapter, prisma } = setup();
+            const { tx, inner } = nestedTx();
+            const fn = vi.fn().mockResolvedValue("done");
+
+            const result = await adapter.runInTransaction(fn, { db: tx });
+
+            expect(result).toBe("done");
+            expect(fn).toHaveBeenCalledWith(inner);
+            expect(tx.$transaction).toHaveBeenCalledTimes(1);
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it("should open a regular transaction, with its options, when db is a root client", async () => {
+            const { adapter, prisma, tx } = setup();
+            const otherRoot: any = { $on: vi.fn(), $transaction: vi.fn(async (fn: any) => fn(tx)) };
+            const fn = vi.fn().mockResolvedValue(undefined);
+
+            await adapter.runInTransaction(fn, { db: otherRoot, timeoutMs: 1000 });
+
+            expect(otherRoot.$transaction).toHaveBeenCalledWith(fn, {
+                isolationLevel: undefined,
+                timeout: 1000,
+                maxWait: undefined,
+            });
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+        });
+
+        it("should map a Prisma error raised by the nested transaction", async () => {
+            const { adapter } = setup();
+            const { tx } = nestedTx();
+
+            await expect(
+                adapter.runInTransaction(
+                    async () => {
+                        throw prismaError("PrismaClientKnownRequestError", { code: "P2002" });
+                    },
+                    { db: tx },
+                ),
+            ).rejects.toMatchObject({ code: AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION });
+        });
+
+        it("should preserve an application error thrown by the nested callback", async () => {
+            const { adapter } = setup();
+            const { tx } = nestedTx();
+            const original = new Error("not allowed");
+
+            await expect(
+                adapter.runInTransaction(
+                    async () => {
+                        throw original;
+                    },
+                    { db: tx },
+                ),
+            ).rejects.toBe(original);
+        });
+
+        it("should throw NOT_SUPPORTED when the transaction client has no $transaction", async () => {
+            const { adapter } = setup();
+            const fn = vi.fn();
+
+            await expect(adapter.runInTransaction(fn, { db: { user: createDelegate() } })).rejects.toMatchObject({
+                code: AdapterErrorCode.NOT_SUPPORTED,
+            });
+            expect(fn).not.toHaveBeenCalled();
+        });
+
+        it("execInTransaction should open a nested transaction when it receives a transaction client", async () => {
+            const { tx, inner } = nestedTx();
+            const fn = vi.fn().mockResolvedValue("done");
+
+            const result = await VSRepoPrisma7Adapter.execInTransaction(tx, fn);
+
+            expect(result).toBe("done");
+            expect(fn).toHaveBeenCalledWith(inner);
+            expect(tx.$transaction).toHaveBeenCalledWith(fn, {});
+        });
+
+        it("execInTransaction should forward maxWait", async () => {
+            const { prisma } = setup();
+            const fn = vi.fn().mockResolvedValue(undefined);
+
+            await VSRepoPrisma7Adapter.execInTransaction(prisma, fn, { adapterOptions: { maxWait: 3000 } });
+
+            expect(prisma.$transaction).toHaveBeenCalledWith(fn, {
+                isolationLevel: undefined,
+                timeout: undefined,
+                maxWait: 3000,
+            });
+        });
+    });
+
     describe("execInTransaction", () => {
         it("should run fn inside prisma.$transaction and return its result", async () => {
             const { prisma, tx } = setup();

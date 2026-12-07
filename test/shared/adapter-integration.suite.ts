@@ -1695,6 +1695,194 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 await expect(failing).rejects.toBe(rollback);
                 expect((await prisma.user.findFirst()).balance).toBe(1);
             });
+
+            it("should open a nested transaction when db is already a transaction client", async () => {
+                await users.runInTransaction(async tx => {
+                    await users.create({ email: "outer@mail.com" }, { db: tx });
+
+                    await users.runInTransaction(
+                        async inner => {
+                            await users.create({ email: "inner@mail.com" }, { db: inner });
+                        },
+                        { db: tx },
+                    );
+                });
+
+                await expect(prisma.user.count()).resolves.toBe(2);
+            });
+
+            it("should roll back only the nested transaction when its error is handled by the outer one", async () => {
+                const boom = new Error("boom");
+
+                await users.runInTransaction(async tx => {
+                    await users.create({ email: "outer@mail.com" }, { db: tx });
+
+                    const error = await users
+                        .runInTransaction(
+                            async inner => {
+                                await users.create({ email: "inner@mail.com" }, { db: inner });
+
+                                throw boom;
+                            },
+                            { db: tx },
+                        )
+                        .catch(e => e);
+
+                    expect(error).toBe(boom);
+
+                    // The outer transaction is still usable after the save point was rolled back.
+                    await users.create({ email: "after@mail.com" }, { db: tx });
+                });
+
+                const emails = (await prisma.user.findMany()).map((u: UserRow) => u.email).sort();
+
+                expect(emails).toEqual(["after@mail.com", "outer@mail.com"]);
+            });
+
+            it("should map a database error raised in a nested transaction and keep the outer one usable", async () => {
+                await users.runInTransaction(async tx => {
+                    await users.create({ email: "dup@mail.com" }, { db: tx });
+
+                    const error = await users
+                        .runInTransaction(
+                            async inner => {
+                                await users.create({ email: "dup@mail.com" }, { db: inner });
+                            },
+                            { db: tx },
+                        )
+                        .catch(e => e);
+
+                    expect(error).toBeInstanceOf(VSRepoAdapterError);
+                    expect(error.code).toBe(AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION);
+
+                    await expect(users.count({}, { db: tx })).resolves.toBe(1);
+                });
+
+                await expect(prisma.user.count()).resolves.toBe(1);
+            });
+
+            it("should roll back everything when the error of the nested transaction reaches the outer one", async () => {
+                const boom = new Error("boom");
+                const failing = users.runInTransaction(async tx => {
+                    await users.create({ email: "outer@mail.com" }, { db: tx });
+                    await users.runInTransaction(
+                        async inner => {
+                            await users.create({ email: "inner@mail.com" }, { db: inner });
+
+                            throw boom;
+                        },
+                        { db: tx },
+                    );
+                });
+
+                await expect(failing).rejects.toBe(boom);
+                await expect(prisma.user.count()).resolves.toBe(0);
+            });
+
+            it("should roll back a finished nested transaction when the outer one fails afterwards", async () => {
+                const boom = new Error("boom");
+                const failing = users.runInTransaction(async tx => {
+                    await users.runInTransaction(
+                        async inner => {
+                            await users.create({ email: "inner@mail.com" }, { db: inner });
+                        },
+                        { db: tx },
+                    );
+
+                    throw boom;
+                });
+
+                await expect(failing).rejects.toBe(boom);
+                await expect(prisma.user.count()).resolves.toBe(0);
+            });
+
+            it("should support several levels of nesting", async () => {
+                await users.runInTransaction(async tx1 => {
+                    await users.create({ email: "l1@mail.com" }, { db: tx1 });
+
+                    await users.runInTransaction(
+                        async tx2 => {
+                            await users.create({ email: "l2@mail.com" }, { db: tx2 });
+
+                            await users
+                                .runInTransaction(
+                                    async tx3 => {
+                                        await users.create({ email: "l3@mail.com" }, { db: tx3 });
+
+                                        throw new Error("boom");
+                                    },
+                                    { db: tx2 },
+                                )
+                                .catch(() => undefined);
+                        },
+                        { db: tx1 },
+                    );
+                });
+
+                const emails = (await prisma.user.findMany()).map((u: UserRow) => u.email).sort();
+
+                expect(emails).toEqual(["l1@mail.com", "l2@mail.com"]);
+            });
+
+            it("should open a regular transaction when db is a root client", async () => {
+                await users.runInTransaction(
+                    async tx => {
+                        await users.create({ email: "root@mail.com" }, { db: tx });
+                    },
+                    { db: prisma },
+                );
+
+                await expect(prisma.user.count()).resolves.toBe(1);
+            });
+
+            it("should let saveMany join a nested transaction", async () => {
+                const boom = new Error("boom");
+
+                await users.runInTransaction(async tx => {
+                    await users
+                        .runInTransaction(
+                            async inner => {
+                                await users.saveMany([{ email: "a@mail.com" }, { email: "b@mail.com" }], { db: inner });
+
+                                throw boom;
+                            },
+                            { db: tx },
+                        )
+                        .catch(() => undefined);
+
+                    await users.create({ email: "kept@mail.com" }, { db: tx });
+                });
+
+                const emails = (await prisma.user.findMany()).map((u: UserRow) => u.email);
+
+                expect(emails).toEqual(["kept@mail.com"]);
+            });
+
+            it("should open a nested transaction through the static execInTransaction", async () => {
+                await users.runInTransaction(async tx => {
+                    await VSRepoPrisma7Adapter.execInTransaction(tx, async inner => {
+                        await users.create({ email: "static@mail.com" }, { db: inner });
+                    });
+
+                    await VSRepoPrisma7Adapter.execInTransaction(tx, async inner => {
+                        await users.create({ email: "discarded@mail.com" }, { db: inner });
+
+                        throw new Error("boom");
+                    }).catch(() => undefined);
+                });
+
+                const emails = (await prisma.user.findMany()).map((u: UserRow) => u.email);
+
+                expect(emails).toEqual(["static@mail.com"]);
+            });
+
+            it("should accept maxWait in the adapterOptions of a transaction", async () => {
+                const count = await users.runInTransaction(async tx => await users.count({}, { db: tx }), {
+                    adapterOptions: { maxWait: 10_000 },
+                });
+
+                expect(count).toBe(0);
+            });
         });
 
         describe("error mapping", () => {
