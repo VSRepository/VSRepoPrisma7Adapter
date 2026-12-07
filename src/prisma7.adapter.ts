@@ -39,6 +39,8 @@ import { Prisma7ClientLike } from "./types/prisma7-client-like.type.js";
 import { isDecimal } from "./validators/is-decimal.validator.js";
 import { Prisma7GlobalConfig } from "./types/prisma7-global-config.type.js";
 import { TxParam } from "./types/tx-param.type.js";
+import { isPrismaRootClient, runPrismaTransaction } from "./utils/run-prisma-transaction.util.js";
+import { Prisma7OrmTypes } from "./types/prisma7-orm-types.type.js";
 
 /**
  * `VSRepoAdapter` implementation for Prisma 7.
@@ -76,7 +78,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         this.provider = resolveProvider(prisma, config.provider ?? VSRepoPrisma7Adapter.globalConfig.provider);
         this.logger = new VSLogger(
             config.logLevel ?? VSRepoPrisma7Adapter.globalConfig.logLevel ?? VSLogLevel.WARN,
-            this.constructor.name + "Logger",
+            `<${(this.prisma as any)[this.modelName].$name}>` + this.constructor.name + "Logger",
         );
         this.allowOmitPk = config.allowOmitPk ?? VSRepoPrisma7Adapter.globalConfig.allowOmitPk;
 
@@ -86,7 +88,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         ]);
 
         this.logger.logInfo(
-            `${this.constructor.name} initialized for table '${this.modelName}' (pkName: '${this.pkName}'${
+            `${this.constructor.name} initialized (pkName: '${this.pkName}'${
                 this.relations ? `, relations: [${Object.keys(this.relations).join(", ")}]` : ""
             }, provider: ${this.provider ? `'${this.provider}'` : "<not detected>"}${this.allowOmitPk ? ", allowOmitPk: true" : ""})`,
         );
@@ -101,19 +103,16 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         this.globalConfig = globalConfig;
     }
 
+    /**
+     * Opens a transaction straight from a client, with no adapter instance. When `db` is already a transaction
+     * client, it opens a nested transaction (a save point) inside it instead.
+     */
     static override async execInTransaction<R, P extends Prisma7ClientLike>(
-        dbClient: P,
+        db: P,
         fn: (tx: TxParam<P>) => Promise<R>,
-        options?: VSRepoTransactionOptions,
+        options?: Omit<VSRepoTransactionOptions<Prisma7OrmTypes<Prisma7ClientLike>>, "db">,
     ): Promise<R> {
-        try {
-            return await (dbClient as any).$transaction(fn, {
-                isolationLevel: options?.isolationLevel,
-                timeout: options?.timeoutMs,
-            });
-        } catch (error) {
-            throw mapPrismaError(error, "execInTransaction");
-        }
+        return await runPrismaTransaction(db, fn, options, "execInTransaction");
     }
 
     private getPrismaRepository(db?: any): PrismaRepositoryLike {
@@ -225,7 +224,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
      * interactive transaction client doesn't (see `Prisma7ClientLike`).
      */
     private isRootClient(db: any): boolean {
-        return typeof db?.$on === "function";
+        return isPrismaRootClient(db);
     }
 
     /**
@@ -357,16 +356,18 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         return this.prisma;
     }
 
-    /** Runs `fn` inside a native transaction of the underlying ORM/database. */
-    async runInTransaction<R>(fn: (tx: TxParam<K>) => Promise<R>, options?: VSRepoTransactionOptions): Promise<R> {
-        try {
-            return await (this.prisma as any).$transaction(fn, {
-                isolationLevel: options?.isolationLevel,
-                timeout: options?.timeoutMs,
-            });
-        } catch (error) {
-            throw mapPrismaError(error, "runInTransaction");
-        }
+    /**
+     * Runs `fn` inside a native transaction of the underlying ORM/database. `options.db` chooses the client it's
+     * opened on (the adapter's one by default): when it's already a transaction client, a nested transaction (a
+     * save point) is opened inside it.
+     */
+    async runInTransaction<R>(
+        fn: (tx: TxParam<K>) => Promise<R>,
+        options?: VSRepoTransactionOptions<Prisma7OrmTypes<Prisma7ClientLike>>,
+    ): Promise<R> {
+        const { db, ...transactionOptions } = options ?? {};
+
+        return await runPrismaTransaction(db ?? this.prisma, fn, transactionOptions, "runInTransaction");
     }
 
     private async execMethod<R>(fn: () => Promise<R>, methodName: string, arg: object): Promise<R> {

@@ -42,6 +42,9 @@ Implementação de `VSRepoAdapter` para o [VSRepository v3](https://github.com/V
 - [`createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` não suportam nested writes](#createmanycreatemanyreturningupdatemanyupdatemanyreturning-não-suportam-nested-writes)
 - [Limitações por provider](#limitações-por-provider)
 - [Transactions](#transactions)
+    - [Nested transactions](#nested-transactions)
+    - [Opções da transaction e `maxWait`](#opções-da-transaction-e-maxwait)
+    - [Iniciar uma transaction sem uma instância do adapter (`execInTransaction`)](#iniciar-uma-transaction-sem-uma-instância-do-adapter-execintransaction)
 - [Logging](#logging)
 - [Requisitos](#requisitos)
 
@@ -390,7 +393,7 @@ O `where` de uma relation (`relationsOptions`) é checado igual ao `where` princ
 **Todos** os métodos aceitam `options.db` e executam a operação no client/transaction passado — a diferença está em **como** cada um o trata (pra abrir uma transaction sem nenhuma instância de adapter/repository em mãos, use o estático [`execInTransaction`](#iniciar-uma-transaction-sem-uma-instância-do-adapter-execintransaction)):
 
 - A maioria (operações de uma única chamada Prisma) roda direto em `options?.db`: você passa um transaction client e a chamada participa da transaction, sem iniciar nada novo.
-- `saveMany` e `deleteManyReturning` — e `updateManyReturning`/`createManyReturning` quando você passa `select` ou `relations` — precisam rodar **mais de uma operação** do Prisma atomicamente (`saveMany` salva cada registro individualmente; `updateManyReturning`/`createManyReturning` fazem um `updateManyAndReturn`/`createManyAndReturn` + `findMany`; `deleteManyReturning` faz um `findMany` + `deleteMany`), então passam por `runTransactional`. Sem `select`/`relations`, `updateManyReturning`/`createManyReturning` são uma única chamada do Prisma. Se `options.db` já for um transaction client ativo, ele é reaproveitado — nenhuma transaction aninhada é criada; caso contrário, uma nova transaction é criada (em `options.db`, se fornecido, ou no client raiz caso contrário).
+- `saveMany` e `deleteManyReturning` — e `updateManyReturning`/`createManyReturning` quando você passa `select` ou `relations` — precisam rodar **mais de uma operação** do Prisma atomicamente (`saveMany` salva cada registro individualmente; `updateManyReturning`/`createManyReturning` fazem um `updateManyAndReturn`/`createManyAndReturn` + `findMany`; `deleteManyReturning` faz um `findMany` + `deleteMany`), então passam por `runTransactional`. Sem `select`/`relations`, `updateManyReturning`/`createManyReturning` são uma única chamada do Prisma. Se `options.db` já for um transaction client ativo, ele é reaproveitado — nenhum savepoint é criado (veja [Nested transactions](#nested-transactions) se precisar de um); caso contrário, uma nova transaction é criada (em `options.db`, se fornecido, ou no client raiz caso contrário).
 
 Um transaction client é diferenciado do `PrismaClient` raiz pelo método `$on`: o client raiz do Prisma o expõe (pra event listeners), o transaction client interativo não. É isso que `Prisma7ClientLike`/`Prisma7OrmTypes` codificam nos seus tipos.
 
@@ -406,9 +409,64 @@ await userRepository.transaction(async tx => {
 });
 ```
 
+### Nested transactions
+
+O `runInTransaction` (e o `repository.transaction`) aceita `db`: o client em que a transaction é aberta (por padrão, o do adapter). Quando `db` **já é um transaction client** — o `tx` de um callback externo, o Prisma abre uma **nested transaction** dentro dele, como um savepoint:
+
+```typescript
+await userRepository.transaction(async tx => {
+    await userRepository.save(user, { db: tx });
+
+    try {
+        await userRepository.transaction(
+            async inner => {
+                await auditLogRepository.create({ action: "user.save" }, { db: inner });
+                await notificationRepository.create({ userId: user.id }, { db: inner });
+            },
+            { db: tx },
+        );
+    } catch {
+        // Só a nested transaction sofreu rollback (até o savepoint): o `user` continua fazendo parte do `tx`.
+    }
+});
+```
+
+- Se o callback aninhado lançar um erro, só as escritas dele sofrem rollback. A transaction externa segue aberta e utilizável; se você deixar o erro subir, a externa também sofre rollback.
+- Se o callback aninhado terminar, o savepoint é liberado, mas nada é persistido até a transaction externa dar commit: se a externa falhar depois, as escritas da aninhada sofrem rollback junto com ela.
+- Dá para aninhar quantos níveis precisar, e um `db` que é um client raiz simplesmente abre uma transaction comum.
+- O mesmo vale para o [`execInTransaction`](#iniciar-uma-transaction-sem-uma-instância-do-adapter-execintransaction) estático quando ele recebe um transaction client.
+- `saveMany`, `deleteManyReturning` e os demais métodos que [passam pelo `runTransactional`](#transactions) reaproveitam o transaction client que recebem e não abrem um savepoint próprio.
+
+### Opções da transaction e `maxWait`
+
+O `runInTransaction`, o `repository.transaction` e o `execInTransaction` aceitam estas opções quando abrem uma transaction:
+
+| Opção                    | Opção do Prisma  | O que faz                                                                                                                                                                                 |
+| ------------------------ | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `isolationLevel`         | `isolationLevel` | Nível de isolamento da transaction (o padrão do banco quando omitido).                                                                                                                    |
+| `timeoutMs`              | `timeout`        | Tempo máximo que a transaction pode rodar. Quando estoura, o Prisma fecha a transaction e a chamada falha. O padrão do Prisma é 5000 ms.                                                  |
+| `adapterOptions.maxWait` | `maxWait`        | Tempo máximo (em ms) que o Prisma espera para obter uma conexão e **iniciar** a transaction. Quando estoura, a chamada falha antes de rodar o seu callback. O padrão do Prisma é 2000 ms. |
+
+O `maxWait` é o que se aumenta quando o pool de conexões está ocupado (muitas transactions concorrentes) e as transactions falham ao iniciar, enquanto o `timeoutMs` é o que se aumenta quando o trabalho **dentro** do callback leva mais de 5 segundos. As duas falhas são o `P2028` do Prisma, que o adapter mapeia para `TRANSACTION_CLOSED`. Sem elas, valem as `transactionOptions` do seu `PrismaClient` (ou os padrões do Prisma).
+
+```typescript
+await userRepository.transaction(
+    async tx => {
+        await userRepository.save(user, { db: tx });
+    },
+    {
+        isolationLevel: VSRepoIsolationLevel.SERIALIZABLE,
+        timeoutMs: 10_000, // até 10 s rodando
+        adapterOptions: { maxWait: 15_000 }, // até 15 s esperando uma conexão para iniciar
+    },
+);
+```
+
+O `adapterOptions.maxWait` é tipado pelo [`Prisma7AdapterOptions`](#opções-da-transaction-e-maxwait), que o `Prisma7OrmTypes` já inclui. Só os métodos que abrem uma transaction (`runInTransaction`, `transaction` e `execInTransaction`) o respeitam.
+
 ### Iniciar uma transaction sem uma instância do adapter (`execInTransaction`)
 
-O `runInTransaction` é um método de instância — ele sempre abre a transaction no client com que o adapter foi criado. Quando você não tem uma instância de adapter/repository em mãos, use o **estático** `execInTransaction`: ele recebe o client do banco explicitamente, então você pode abrir uma transaction única no bootstrap, dentro de um service que só recebe o `PrismaClient`, ou pra agrupar escritas de vários repositories que ainda não foram instanciados.
+O `runInTransaction` é um método de instância — ele abre a transaction no client com que o adapter foi criado, a menos que você passe outro em `db`. Quando você não tem uma instância de adapter/repository em mãos, use o **estático** `execInTransaction`: ele recebe o client do banco explicitamente, então você pode abrir uma transaction única no bootstrap, dentro de um service que só recebe o `PrismaClient`, ou pra agrupar escritas de vários repositories que ainda não foram instanciados.
 
 ```typescript
 import { Prisma7Adapter } from "@vsrepo/prisma7-adapter";
@@ -461,7 +519,7 @@ O adapter usa o `VSLogger` (de `vsrepo`) internamente: cada operação loga uma 
 
 ## Requisitos
 
-- `vsrepo` ^3.0.0-dev.7
+- `vsrepo` ^3.0.0-dev.9
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - Um banco PostgreSQL, CockroachDB, MySQL, SQLite ou SQL Server (todos cobertos pelos testes de integração)
