@@ -1,5 +1,11 @@
 import { Prisma7ClientLike } from "./prisma7-client-like.type.js";
 import { TxParam } from "./tx-param.type.js";
+/**
+ * @publicApi
+ */
+export type Prisma7AdapterOptions = {
+    maxWait?: number;
+};
 
 /**
  * Helper used to type a `VSRepository`'s `OrmTypes` generic when using
@@ -21,4 +27,5 @@ export type Prisma7OrmTypes<
 > = {
     dbClient: DB;
     dbTransaction: TX extends undefined ? TxParam<DB> : TX;
+    adapterOptions?: Prisma7AdapterOptions;
 };

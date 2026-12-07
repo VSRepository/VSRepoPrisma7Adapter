@@ -39,6 +39,7 @@ import { Prisma7ClientLike } from "./types/prisma7-client-like.type.js";
 import { isDecimal } from "./validators/is-decimal.validator.js";
 import { Prisma7GlobalConfig } from "./types/prisma7-global-config.type.js";
 import { TxParam } from "./types/tx-param.type.js";
+import { Prisma7OrmTypes } from "./types/prisma7-orm-types.type.js";
 
 /**
  * `VSRepoAdapter` implementation for Prisma 7.
@@ -76,7 +77,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         this.provider = resolveProvider(prisma, config.provider ?? VSRepoPrisma7Adapter.globalConfig.provider);
         this.logger = new VSLogger(
             config.logLevel ?? VSRepoPrisma7Adapter.globalConfig.logLevel ?? VSLogLevel.WARN,
-            this.constructor.name + "Logger",
+            `<${(this.prisma as any)[this.modelName].$name}>` + this.constructor.name + "Logger",
         );
         this.allowOmitPk = config.allowOmitPk ?? VSRepoPrisma7Adapter.globalConfig.allowOmitPk;
 
@@ -86,7 +87,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         ]);
 
         this.logger.logInfo(
-            `${this.constructor.name} initialized for table '${this.modelName}' (pkName: '${this.pkName}'${
+            `${this.constructor.name} initialized (pkName: '${this.pkName}'${
                 this.relations ? `, relations: [${Object.keys(this.relations).join(", ")}]` : ""
             }, provider: ${this.provider ? `'${this.provider}'` : "<not detected>"}${this.allowOmitPk ? ", allowOmitPk: true" : ""})`,
         );
@@ -104,12 +105,13 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     static override async execInTransaction<R, P extends Prisma7ClientLike>(
         dbClient: P,
         fn: (tx: TxParam<P>) => Promise<R>,
-        options?: VSRepoTransactionOptions,
+        options?: VSRepoTransactionOptions<Prisma7OrmTypes<Prisma7ClientLike>>,
     ): Promise<R> {
         try {
             return await (dbClient as any).$transaction(fn, {
                 isolationLevel: options?.isolationLevel,
                 timeout: options?.timeoutMs,
+                maxWait: options?.adapterOptions?.maxWait,
             });
         } catch (error) {
             throw mapPrismaError(error, "execInTransaction");
@@ -358,7 +360,10 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     }
 
     /** Runs `fn` inside a native transaction of the underlying ORM/database. */
-    async runInTransaction<R>(fn: (tx: TxParam<K>) => Promise<R>, options?: VSRepoTransactionOptions): Promise<R> {
+    async runInTransaction<R>(
+        fn: (tx: TxParam<K>) => Promise<R>,
+        options?: VSRepoTransactionOptions<Prisma7OrmTypes<Prisma7ClientLike>>,
+    ): Promise<R> {
         try {
             return await (this.prisma as any).$transaction(fn, {
                 isolationLevel: options?.isolationLevel,

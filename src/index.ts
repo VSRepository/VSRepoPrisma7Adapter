@@ -7,7 +7,7 @@ export type {
     ToManyStrategy,
     ToOneStrategy,
 } from "./types/relation.type.js";
-export type { Prisma7OrmTypes } from "./types/prisma7-orm-types.type.js";
+export type { Prisma7OrmTypes, Prisma7AdapterOptions } from "./types/prisma7-orm-types.type.js";
 export type { Prisma7ClientLike } from "./types/prisma7-client-like.type.js";
 export type { AdapterRelations } from "./types/adapter-relations.type.js";
 export type { Prisma7AdapterConfig, Prisma7AdapterConfig as Prisma7Config } from "./types/adapter-config.type.js";
