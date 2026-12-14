@@ -2,7 +2,6 @@ import {
     AdapterErrorCode,
     AdapterMethodOptions,
     AdapterQueryOptions,
-    CountResult,
     DeepPartial,
     getPostgresPlaceholder,
     getSqlitePlaceholder,
@@ -287,7 +286,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         value: NonNullable<UnwrapReference<T[K]>>,
         where: VSRepoWhere<T>,
         options?: RestrictAdapterMethodOptions<T>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         const methodName = `${operation}Many`;
 
         try {
@@ -299,7 +298,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
             const result = await this.getPrismaRepository(options?.db).updateMany(arg);
 
-            return result;
+            return result.count;
         } catch (error) {
             throw mapPrismaError(error, methodName);
         }
@@ -467,10 +466,17 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     }
 
     /** Deletes every record matching `where`, returning the count of affected rows. */
-    async deleteMany(where: VSRepoWhere<T>, options?: RestrictAdapterMethodOptions<T>): Promise<CountResult> {
+    async deleteMany(where: VSRepoWhere<T>, options?: RestrictAdapterMethodOptions<T>): Promise<number> {
         const arg = { where: this.parseWhere(where) };
 
-        return this.execMethod(() => this.getPrismaRepository(options?.db).deleteMany(arg), "deleteMany", arg);
+        return this.execMethod(
+            async () => {
+                const result = await this.getPrismaRepository(options?.db).deleteMany(arg);
+                return result.count;
+            },
+            "deleteMany",
+            arg,
+        );
     }
 
     /**
@@ -548,11 +554,18 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         where: VSRepoWhere<T>,
         obj: DeepPartial<T>,
         options?: RestrictAdapterMethodOptions<T>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         const data = this.stripRelationFields(obj as PlainObject);
         const arg = { where: this.parseWhere(where), data };
 
-        return this.execMethod(() => this.getPrismaRepository(options?.db).updateMany(arg), "updateMany", arg);
+        return this.execMethod(
+            async () => {
+                const result = await this.getPrismaRepository(options?.db).updateMany(arg);
+                return result.count;
+            },
+            "updateMany",
+            arg,
+        );
     }
 
     /**
@@ -659,13 +672,20 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     async createMany(
         objs: DeepPartial<T>[],
         options?: WithIgnoreConflicts<RestrictAdapterMethodOptions<T>>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         this.assertIgnoreConflictsSupported("createMany", options?.ignoreConflicts);
 
         const data = objs.map(obj => this.stripRelationFields(obj as PlainObject));
         const arg = { data, skipDuplicates: options?.ignoreConflicts };
 
-        return this.execMethod(() => this.getPrismaRepository(options?.db).createMany(arg), "createMany", arg);
+        return this.execMethod(
+            async () => {
+                const result = await this.getPrismaRepository(options?.db).createMany(arg);
+                return result.count;
+            },
+            "createMany",
+            arg,
+        );
     }
 
     /**
@@ -825,7 +845,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         value: NonNullable<UnwrapReference<T[K]>>,
         where: VSRepoWhere<T>,
         options?: RestrictAdapterMethodOptions<T>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         return this.atomicUpdateMany("increment", field, value, where, options);
     }
 
@@ -838,7 +858,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         value: NonNullable<UnwrapReference<T[K]>>,
         where: VSRepoWhere<T>,
         options?: RestrictAdapterMethodOptions<T>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         return this.atomicUpdateMany("decrement", field, value, where, options);
     }
 
@@ -851,7 +871,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         value: NonNullable<UnwrapReference<T[K]>>,
         where: VSRepoWhere<T>,
         options?: RestrictAdapterMethodOptions<T>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         return this.atomicUpdateMany("multiply", field, value, where, options);
     }
 
@@ -864,7 +884,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         value: NonNullable<UnwrapReference<T[K]>>,
         where: VSRepoWhere<T>,
         options?: RestrictAdapterMethodOptions<T>,
-    ): Promise<CountResult> {
+    ): Promise<number> {
         return this.atomicUpdateMany("divide", field, value, where, options);
     }
 

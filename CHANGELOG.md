@@ -6,6 +6,24 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- **`createMany`, `updateMany`, `deleteMany` and the atomic `*Many` methods now return a plain `number`.** They used to return a `CountResult` (`{ count: number }`); now they resolve directly to the number of affected rows (`const affected = await users.deleteMany({ ... })`). This follows the updated `vsrepo` contract, where these methods are typed as `Promise<number>` and the `CountResult` type was dropped — code that read `.count` now reads the number itself
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.10`**
+
+---
+
+## [Unreleased] (Português)
+
+### Alterado
+
+- **`createMany`, `updateMany`, `deleteMany` e os métodos atômicos `*Many` agora retornam um `number` puro.** Antes retornavam um `CountResult` (`{ count: number }`); agora resolvem direto pra quantidade de linhas afetadas (`const affected = await users.deleteMany({ ... })`). Isso acompanha o contrato atualizado da `vsrepo`, onde esses métodos são tipados como `Promise<number>` e o tipo `CountResult` foi removido — código que lia `.count` passa a ler o número em si
+- **Peer dependency `vsrepo` elevada pra `^3.0.0-dev.10`**
+
+---
+
 ## [2.0.0-dev.7] - 2026-12-07
 
 ### Added

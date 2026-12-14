@@ -344,7 +344,7 @@ Things to know:
 The adapter implements the 12 abstract methods `VSRepository`'s `increment`/`decrement`/`multiply`/`divide`, their `*Many` counterparts, and `sum`/`average`/`min`/`max` delegate to: `incrementOne`, `decrementOne`, `multiplyOne`, `divideOne`, `incrementMany`, `decrementMany`, `multiplyMany`, `divideMany`, `sum`, `average`, `min`, `max`.
 
 - `incrementOne`/`decrementOne`/`multiplyOne`/`divideOne` translate directly into Prisma's native single-field atomic write — `data: { [field]: { increment: value } }` (and `decrement`/`multiply`/`divide`) — so the operation is evaluated **server-side** against the row's _current_ value (`UPDATE ... SET field = field + value`), not as a fetch-then-save round trip on the client. Prisma's `update()` already returns the row reflecting the state _after_ the write, so the adapter never issues a follow-up read.
-- `incrementMany`/`decrementMany`/`multiplyMany`/`divideMany` apply that same native write to **every** record matching `where`, through Prisma's `updateMany`, also evaluated server-side. They return a `{ count }` (`CountResult`) instead of the records.
+- `incrementMany`/`decrementMany`/`multiplyMany`/`divideMany` apply that same native write to **every** record matching `where`, through Prisma's `updateMany`, also evaluated server-side. They return the affected-row count (`number`) instead of the records.
 - `sum`/`average`/`min`/`max` translate into Prisma's `aggregate()` with `_sum`/`_avg`/`_min`/`_max: { [field]: true }`. The raw result (`number`, `bigint`, a `Decimal` instance, or `null`) is normalized to `number | null` — `null` is returned as-is (mirroring SQL's `SUM()`/`AVG()`/`MIN()`/`MAX()`, which return `NULL`, not `0`, over an empty set), and a `Decimal`/`DecimalLike` value is converted via its `.toNumber()`.
 
 ```typescript
@@ -354,7 +354,7 @@ await accountRepository.decrement("balance", 50, { id: accountId });
 await productRepository.multiply("price", 1.1, { id: productId }); // e.g. a 10% price bump
 await productRepository.divide("price", 2, { id: productId });
 
-// Same, for every record matching `where` — returns `{ count }`:
+// Same, for every record matching `where` — returns the affected-row count:
 await productRepository.incrementMany("stock", 10, { category: "books" });
 
 // Aggregation — across every record matching an optional `where` (all if omitted):
@@ -519,7 +519,7 @@ The adapter uses `VSLogger` (from `vsrepo`) internally: each operation logs a `D
 
 ## Requirements
 
-- `vsrepo` ^3.0.0-dev.9
+- `vsrepo` ^3.0.0-dev.10
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - A PostgreSQL, CockroachDB, MySQL, SQLite or SQL Server database (all covered by the integration tests)
