@@ -801,7 +801,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
             const result = await adapter.updateMany({ age: { lt: 18 } }, { name: "Minor" });
 
-            expect(result).toEqual({ count: 3 });
+            expect(result).toEqual(3);
             expect(user.updateMany).toHaveBeenCalledWith({ where: { age: { lt: 18 } }, data: { name: "Minor" } });
         });
 
@@ -935,7 +935,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
             const result = await adapter.createMany([{ name: "A" }, { name: "B" }], { ignoreConflicts: true });
 
-            expect(result).toEqual({ count: 2 });
+            expect(result).toEqual(2);
             expect(user.createMany).toHaveBeenCalledWith({
                 data: [{ name: "A" }, { name: "B" }],
                 skipDuplicates: true,
@@ -985,7 +985,7 @@ describe("VSRepoPrisma7Adapter", () => {
                 const { adapter, user } = setup({ provider });
                 user.createMany!.mockResolvedValue({ count: 1 });
 
-                await expect(adapter.createMany([{ name: "A" }])).resolves.toEqual({ count: 1 });
+                await expect(adapter.createMany([{ name: "A" }])).resolves.toEqual(1);
             },
         );
 
@@ -1140,7 +1140,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
             const result = await adapter.deleteMany({ age: { lt: 18 } });
 
-            expect(result).toEqual({ count: 4 });
+            expect(result).toEqual(4);
             expect(user.deleteMany).toHaveBeenCalledWith({ where: { age: { lt: 18 } } });
         });
     });
@@ -1651,7 +1651,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
             const result = await adapter[method]("age", 2, { age: { gt: 18 } });
 
-            expect(result).toEqual({ count: 5 });
+            expect(result).toEqual(5);
             expect(user.updateMany).toHaveBeenCalledWith({
                 where: { age: { gt: 18 } },
                 data: { age: { [operation]: 2 } },

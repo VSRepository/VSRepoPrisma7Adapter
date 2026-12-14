@@ -785,7 +785,7 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
 
                 const result = await users.updateMany({ balance: { gte: 30 } }, { bonusPoints: 1 });
 
-                expect(result).toEqual({ count: 3 });
+                expect(result).toEqual(3);
                 await expect(prisma.user.count({ where: { bonusPoints: 1 } })).resolves.toBe(3);
             });
 
@@ -807,7 +807,7 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             it("should deleteMany and report the affected count", async () => {
                 await seedDirectory();
 
-                await expect(users.deleteMany({ balance: { lte: 20 } })).resolves.toEqual({ count: 2 });
+                await expect(users.deleteMany({ balance: { lte: 20 } })).resolves.toEqual(2);
                 await expect(prisma.user.count()).resolves.toBe(3);
             });
 
@@ -845,7 +845,7 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             it("should createMany and report the count", async () => {
                 const result = await users.createMany([{ email: "a@mail.com" }, { email: "b@mail.com" }]);
 
-                expect(result).toEqual({ count: 2 });
+                expect(result).toEqual(2);
                 await expect(prisma.user.count()).resolves.toBe(2);
             });
 
@@ -1500,20 +1500,16 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 const balanceOf = async (name: string) =>
                     (await users.findOne({ email: `${name.toLowerCase()}@mail.com` }))!.balance;
 
-                await expect(users.incrementMany("balance", 5, { balance: { lte: 20 } })).resolves.toEqual({
-                    count: 2,
-                });
+                await expect(users.incrementMany("balance", 5, { balance: { lte: 20 } })).resolves.toEqual(2);
                 expect([await balanceOf("Alice"), await balanceOf("Bob")]).toEqual([15, 25]);
 
-                await expect(users.decrementMany("balance", 5, { name: { in: ["Alice", "Bob"] } })).resolves.toEqual({
-                    count: 2,
-                });
+                await expect(users.decrementMany("balance", 5, { name: { in: ["Alice", "Bob"] } })).resolves.toEqual(2);
                 expect([await balanceOf("Alice"), await balanceOf("Bob")]).toEqual([10, 20]);
 
-                await expect(users.multiplyMany("balance", 2, { balance: { gte: 40 } })).resolves.toEqual({ count: 2 });
+                await expect(users.multiplyMany("balance", 2, { balance: { gte: 40 } })).resolves.toEqual(2);
                 expect([await balanceOf("Dave"), await balanceOf("Eve")]).toEqual([80, 100]);
 
-                await expect(users.divideMany("balance", 2, { balance: { gte: 80 } })).resolves.toEqual({ count: 2 });
+                await expect(users.divideMany("balance", 2, { balance: { gte: 80 } })).resolves.toEqual(2);
                 expect([await balanceOf("Dave"), await balanceOf("Eve")]).toEqual([40, 50]);
             });
 
