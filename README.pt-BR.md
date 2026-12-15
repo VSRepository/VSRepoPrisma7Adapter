@@ -337,14 +337,15 @@ O que vale saber:
 - O `where` filtra os registros **carregados**, não os pais: todo pai continua voltando, só com os registros relacionados que casam. Para filtrar os pais pelas relations deles, use `_some`/`_every`/`_none` no `where` principal.
 - O `pagination` vale **por registro pai** (`take: 10` traz até 10 posts de cada usuário).
 - As options de uma relation que não está sendo carregada são ignoradas: o `relationsOptions` configura uma relation, não a carrega.
-- Funciona com `select` também (os args ficam ao lado do `select` da relation) e em todo método que aceita `select`/`relations`. `createManyReturning`, `updateManyReturning` e `deleteManyReturning` o aplicam na releitura dos registros.
+- Funciona com `select` também (os args ficam ao lado do `select` da relation) e em todo método que aceita `select`/`relations`. `createManyReturning`, `updateManyReturning`, `deleteManyReturning` e os métodos atômicos `*ManyReturning` o aplicam na releitura dos registros.
 
 ## Métodos atômicos e de agregação
 
-O adapter implementa os 12 métodos abstratos pros quais `increment`/`decrement`/`multiply`/`divide`, suas versões `*Many` e `sum`/`average`/`min`/`max` do `VSRepository` delegam: `incrementOne`, `decrementOne`, `multiplyOne`, `divideOne`, `incrementMany`, `decrementMany`, `multiplyMany`, `divideMany`, `sum`, `average`, `min`, `max`.
+O adapter implementa os 16 métodos abstratos pros quais `increment`/`decrement`/`multiply`/`divide`, suas versões `*Many` e `*ManyReturning` e `sum`/`average`/`min`/`max` do `VSRepository` delegam: `incrementOne`, `decrementOne`, `multiplyOne`, `divideOne`, `incrementMany`, `incrementManyReturning`, `decrementMany`, `decrementManyReturning`, `multiplyMany`, `multiplyManyReturning`, `divideMany`, `divideManyReturning`, `sum`, `average`, `min`, `max`.
 
 - `incrementOne`/`decrementOne`/`multiplyOne`/`divideOne` traduzem direto pra escrita atômica nativa de campo único do Prisma — `data: { [field]: { increment: value } }` (e `decrement`/`multiply`/`divide`) — então a operação é avaliada **server-side** contra o valor _atual_ do registro (`UPDATE ... SET field = field + value`), e não como um fetch-then-save no cliente. O `update()` do Prisma já retorna a linha refletindo o estado _após_ a escrita, então o adapter nunca precisa fazer uma leitura extra.
 - `incrementMany`/`decrementMany`/`multiplyMany`/`divideMany` aplicam essa mesma escrita nativa em **todo** registro que casa com `where`, através do `updateMany` do Prisma, também avaliada server-side. Eles retornam a quantidade de linhas afetadas (`number`) em vez dos registros.
+- `incrementManyReturning`/`decrementManyReturning`/`multiplyManyReturning`/`divideManyReturning` são as mesmas escritas através do `updateManyAndReturn` do Prisma, retornando os registros atualizados em vez da quantidade — um array vazio quando nada casa. Eles aceitam `select`/`relations`/`relationsOptions` igual ao `updateManyReturning`: sem eles é uma única chamada `updateManyAndReturn`; com eles, os registros são relidos pela primary key dentro de uma transaction. Como o `updateManyAndReturn` só existe em PostgreSQL, CockroachDB e SQLite, eles rejeitam com `NOT_SUPPORTED` em MySQL e SQL Server (veja [Limitações por provider](#limitações-por-provider)).
 - `sum`/`average`/`min`/`max` traduzem pro `aggregate()` do Prisma, com `_sum`/`_avg`/`_min`/`_max: { [field]: true }`. O resultado bruto (`number`, `bigint`, uma instância de `Decimal`, ou `null`) é normalizado pra `number | null` — `null` é repassado como está (espelhando o `SUM()`/`AVG()`/`MIN()`/`MAX()` do SQL, que retornam `NULL`, não `0`, sobre um conjunto vazio), e um valor `Decimal`/`DecimalLike` é convertido via seu `.toNumber()`.
 
 ```typescript
@@ -356,6 +357,9 @@ await productRepository.divide("price", 2, { id: productId });
 
 // O mesmo, pra todo registro que casa com `where` — retorna a quantidade de linhas afetadas:
 await productRepository.incrementMany("stock", 10, { category: "books" });
+
+// O mesmo, retornando os registros atualizados em vez da quantidade:
+const restocked = await productRepository.incrementManyReturning("stock", 10, { category: "books" });
 
 // Agregação — entre todos os registros que casam com um `where` opcional (todos se omitido):
 const total = await productRepository.sum("price"); // number | null
@@ -370,17 +374,17 @@ const mostExpensive = await productRepository.max("price");
 
 `createMany`, `createManyReturning`, `updateMany` e `updateManyReturning` só aceitam campos escalares no `data`. Se seu payload incluir um campo configurado em `relations` (independente do valor), o adapter lança um `VSRepoAdapterError` apontando o campo problemático. Pra um nested write completo, use `create`/`update`/`save` registro por registro, ou envolva várias chamadas de `save` num `saveMany`/`transaction`.
 
-> Nota sobre a ordem de retorno: `createManyReturning` e `updateManyReturning` não garantem que os registros devolvidos seguem a ordem do payload de entrada (`objs`). Sem `select`/`relations` eles são uma única chamada `createManyAndReturn`/`updateManyAndReturn`; com eles, o resultado vem de um segundo `findMany` (re-buscando as linhas inseridas/atualizadas pela primary key, dentro de uma transaction). Em qualquer caso, não conte com a ordem batendo com a da entrada.
+> Nota sobre a ordem de retorno: `createManyReturning` e `updateManyReturning` não garantem que os registros devolvidos seguem a ordem do payload de entrada (`objs`). Sem `select`/`relations` eles são uma única chamada `createManyAndReturn`/`updateManyAndReturn`; com eles, o resultado vem de um segundo `findMany` (re-buscando as linhas inseridas/atualizadas pela primary key, dentro de uma transaction). Em qualquer caso, não conte com a ordem batendo com a da entrada. Os métodos atômicos `*ManyReturning` seguem o mesmo padrão, então também não conte com a ordem de retorno deles.
 
 ## Limitações por provider
 
 Alguns recursos que esse adapter usa não estão disponíveis em todo banco. O adapter checa todos os recursos abaixo antecipadamente e lança um `VSRepoAdapterError` (code `NOT_SUPPORTED`) antes de tocar no banco.
 
-| Recurso                                                                                                           | Providers com suporte           | Sem suporte                                                                                                                                                                               |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ignoreCase` (traduzido pro `mode: "insensitive"` do Prisma; usado pelos métodos dinâmicos `findByXIgnoreCase`)   | PostgreSQL, CockroachDB         | MySQL, SQLite, SQL Server — MySQL e SQL Server já são case-insensitive por padrão (conforme a collation), então não precisam de `mode`; SQLite só é case-insensitive pra caracteres ASCII |
-| `createManyReturning` / `updateManyReturning` (baseados no `createManyAndReturn`/`updateManyAndReturn` do Prisma) | PostgreSQL, CockroachDB, SQLite | MySQL, SQL Server                                                                                                                                                                         |
-| `ignoreConflicts: true` no `createMany` / `createManyReturning` (o `skipDuplicates` do Prisma)                    | PostgreSQL, MySQL, CockroachDB  | SQL Server, SQLite                                                                                                                                                                        |
+| Recurso                                                                                                                                       | Providers com suporte           | Sem suporte                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ignoreCase` (traduzido pro `mode: "insensitive"` do Prisma; usado pelos métodos dinâmicos `findByXIgnoreCase`)                               | PostgreSQL, CockroachDB         | MySQL, SQLite, SQL Server — MySQL e SQL Server já são case-insensitive por padrão (conforme a collation), então não precisam de `mode`; SQLite só é case-insensitive pra caracteres ASCII |
+| `createManyReturning` / `updateManyReturning` / atômicos `*ManyReturning` (baseados no `createManyAndReturn`/`updateManyAndReturn` do Prisma) | PostgreSQL, CockroachDB, SQLite | MySQL, SQL Server                                                                                                                                                                         |
+| `ignoreConflicts: true` no `createMany` / `createManyReturning` (o `skipDuplicates` do Prisma)                                                | PostgreSQL, MySQL, CockroachDB  | SQL Server, SQLite                                                                                                                                                                        |
 
 O operador `like` não é suportado em nenhum provider — o Prisma não tem equivalente, então o adapter lança `NOT_SUPPORTED`. Use `contains`, `startsWith` ou `endsWith`.
 
@@ -393,7 +397,7 @@ O `where` de uma relation (`relationsOptions`) é checado igual ao `where` princ
 **Todos** os métodos aceitam `options.db` e executam a operação no client/transaction passado — a diferença está em **como** cada um o trata (pra abrir uma transaction sem nenhuma instância de adapter/repository em mãos, use o estático [`execInTransaction`](#iniciar-uma-transaction-sem-uma-instância-do-adapter-execintransaction)):
 
 - A maioria (operações de uma única chamada Prisma) roda direto em `options?.db`: você passa um transaction client e a chamada participa da transaction, sem iniciar nada novo.
-- `saveMany` e `deleteManyReturning` — e `updateManyReturning`/`createManyReturning` quando você passa `select` ou `relations` — precisam rodar **mais de uma operação** do Prisma atomicamente (`saveMany` salva cada registro individualmente; `updateManyReturning`/`createManyReturning` fazem um `updateManyAndReturn`/`createManyAndReturn` + `findMany`; `deleteManyReturning` faz um `findMany` + `deleteMany`), então passam por `runTransactional`. Sem `select`/`relations`, `updateManyReturning`/`createManyReturning` são uma única chamada do Prisma. Se `options.db` já for um transaction client ativo, ele é reaproveitado — nenhum savepoint é criado (veja [Nested transactions](#nested-transactions) se precisar de um); caso contrário, uma nova transaction é criada (em `options.db`, se fornecido, ou no client raiz caso contrário).
+- `saveMany` e `deleteManyReturning` — e `updateManyReturning`/`createManyReturning`/os métodos atômicos `*ManyReturning` quando você passa `select` ou `relations` — precisam rodar **mais de uma operação** do Prisma atomicamente (`saveMany` salva cada registro individualmente; `updateManyReturning`/`createManyReturning`/os métodos atômicos `*ManyReturning` fazem um `updateManyAndReturn`/`createManyAndReturn` + `findMany`; `deleteManyReturning` faz um `findMany` + `deleteMany`), então passam por `runTransactional`. Sem `select`/`relations`, `updateManyReturning`/`createManyReturning`/os métodos atômicos `*ManyReturning` são uma única chamada do Prisma. Se `options.db` já for um transaction client ativo, ele é reaproveitado — nenhum savepoint é criado (veja [Nested transactions](#nested-transactions) se precisar de um); caso contrário, uma nova transaction é criada (em `options.db`, se fornecido, ou no client raiz caso contrário).
 
 Um transaction client é diferenciado do `PrismaClient` raiz pelo método `$on`: o client raiz do Prisma o expõe (pra event listeners), o transaction client interativo não. É isso que `Prisma7ClientLike`/`Prisma7OrmTypes` codificam nos seus tipos.
 
@@ -401,8 +405,9 @@ Um transaction client é diferenciado do `PrismaClient` raiz pelo método `$on`:
 await userRepository.transaction(async tx => {
     // Toda chamada de repository feita com `{ db: tx }` dentro desse
     // callback compartilha a mesma transaction — incluindo chamadas a
-    // `saveMany`/`updateManyReturning`/`createManyReturning`/`deleteManyReturning`,
-    // que vão detectar que `tx` já é uma transaction e rodar direto nele, sem
+    // `saveMany`/`updateManyReturning`/`createManyReturning`/`deleteManyReturning`
+    // e os métodos atômicos `*ManyReturning`, que vão detectar que `tx` já é uma
+    // transaction e rodar direto nele, sem
     // aninhar uma nova.
     await userRepository.save(user, { db: tx });
     await userRepository.save(outrosUsuarios, { db: tx }); // um array salva vários registros
@@ -519,7 +524,7 @@ O adapter usa o `VSLogger` (de `vsrepo`) internamente: cada operação loga uma 
 
 ## Requisitos
 
-- `vsrepo` ^3.0.0-dev.10
+- `vsrepo` ^3.0.0-dev.11
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - Um banco PostgreSQL, CockroachDB, MySQL, SQLite ou SQL Server (todos cobertos pelos testes de integração)

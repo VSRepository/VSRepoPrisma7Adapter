@@ -384,6 +384,7 @@ describe("VSRepoPrisma7Adapter", () => {
                 ["deleteManyReturning", (a: any) => a.deleteManyReturning(where)],
                 ["incrementOne", (a: any) => a.incrementOne("age", 1, where)],
                 ["incrementMany", (a: any) => a.incrementMany("age", 1, where)],
+                ["incrementManyReturning", (a: any) => a.incrementManyReturning("age", 1, where)],
                 ["sum", (a: any) => a.sum("age", where)],
             ])("should be enforced by %s", async (_method, run) => {
                 const { adapter, user, txUser } = setup({ provider: "sqlite" });
@@ -1679,6 +1680,177 @@ describe("VSRepoPrisma7Adapter", () => {
         });
     });
 
+    describe("atomic updates (many returning)", () => {
+        it.each([
+            ["incrementManyReturning", "increment"],
+            ["decrementManyReturning", "decrement"],
+            ["multiplyManyReturning", "multiply"],
+            ["divideManyReturning", "divide"],
+        ] as const)(
+            "%s should call updateManyAndReturn with { field: { %s: value } } and return the records",
+            async (method, operation) => {
+                const { adapter, prisma, user, txUser } = setup();
+                user.updateManyAndReturn!.mockResolvedValue([
+                    { id: "1", age: 12 },
+                    { id: "2", age: 22 },
+                ]);
+
+                const result = await adapter[method]("age", 2, { age: { gt: 18 } });
+
+                expect(result).toEqual([
+                    { id: "1", age: 12 },
+                    { id: "2", age: 22 },
+                ]);
+                expect(user.updateManyAndReturn).toHaveBeenCalledWith({
+                    where: { age: { gt: 18 } },
+                    data: { age: { [operation]: 2 } },
+                });
+                expect(prisma.$transaction).not.toHaveBeenCalled();
+                expect(user.findMany).not.toHaveBeenCalled();
+                expect(txUser.updateManyAndReturn).not.toHaveBeenCalled();
+            },
+        );
+
+        it("should return an empty array when nothing matches", async () => {
+            const { adapter, user } = setup();
+            user.updateManyAndReturn!.mockResolvedValue([]);
+
+            await expect(adapter.incrementManyReturning("age", 1, { id: "nope" })).resolves.toEqual([]);
+        });
+
+        it("should pass the value through as-is (e.g. a Decimal)", async () => {
+            const { adapter, user } = setup();
+            user.updateManyAndReturn!.mockResolvedValue([]);
+            const value = new Decimal(1.5);
+
+            await adapter.multiplyManyReturning("score", value as any, {});
+
+            expect(user.updateManyAndReturn!.mock.calls[0]![0].data.score.multiply).toBe(value);
+        });
+
+        it("should pass the read options to the final re-read, not to the update", async () => {
+            const { adapter, prisma, txUser } = setup();
+            txUser.updateManyAndReturn!.mockResolvedValue([{ id: "1" }]);
+            txUser.findMany!.mockResolvedValue([{ id: "1", age: 11, posts: [] }]);
+
+            const result = await adapter.incrementManyReturning(
+                "age",
+                1,
+                { age: { gt: 18 } },
+                { relations: { posts: true } },
+            );
+
+            expect(result).toEqual([{ id: "1", age: 11, posts: [] }]);
+            expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+            const updateArg = txUser.updateManyAndReturn!.mock.calls[0]![0];
+            expect(updateArg).toEqual({
+                where: { age: { gt: 18 } },
+                data: { age: { increment: 1 } },
+                select: { id: true },
+            });
+            for (const key of ["include", "orderBy", "skip", "take"]) {
+                expect(updateArg).not.toHaveProperty(key);
+            }
+            expect(txUser.findMany).toHaveBeenCalledWith({
+                include: { posts: true },
+                where: { id: { in: ["1"] } },
+            });
+        });
+
+        it("should apply select on the re-read and skip it when nothing matches", async () => {
+            const { adapter, txUser } = setup();
+            txUser.updateManyAndReturn!.mockResolvedValueOnce([{ id: "1" }]).mockResolvedValueOnce([]);
+            txUser.findMany!.mockResolvedValue([{ id: "1", age: 11 }]);
+
+            await expect(
+                adapter.decrementManyReturning("age", 1, {}, { select: { id: true, age: true } }),
+            ).resolves.toEqual([{ id: "1", age: 11 }]);
+            expect(txUser.findMany).toHaveBeenCalledWith({
+                select: { id: true, age: true },
+                where: { id: { in: ["1"] } },
+            });
+
+            await expect(
+                adapter.decrementManyReturning("age", 1, { id: "nope" }, { select: { id: true } }),
+            ).resolves.toEqual([]);
+            expect(txUser.findMany).toHaveBeenCalledTimes(1);
+        });
+
+        it.each(["mysql", "sqlserver"] as const)(
+            "should reject with NOT_SUPPORTED on %s without opening a transaction",
+            async provider => {
+                const { adapter, prisma, user, txUser } = setup({ provider });
+
+                const error = await adapter.incrementManyReturning("age", 1, {}).catch(e => e);
+
+                expect(error).toBeInstanceOf(VSRepoAdapterError);
+                expect(error.code).toBe(AdapterErrorCode.NOT_SUPPORTED);
+                expect(error.message).toContain("incrementManyReturning");
+                expect(error.message).toContain(provider);
+                expect(prisma.$transaction).not.toHaveBeenCalled();
+                expect(user.updateManyAndReturn).not.toHaveBeenCalled();
+                expect(txUser.updateManyAndReturn).not.toHaveBeenCalled();
+            },
+        );
+
+        it.each([
+            "incrementManyReturning",
+            "decrementManyReturning",
+            "multiplyManyReturning",
+            "divideManyReturning",
+        ] as const)("%s should reject with NOT_SUPPORTED on mysql, naming the method", async method => {
+            const { adapter, user } = setup({ provider: "mysql" });
+
+            const error = await adapter[method]("age", 1, {}).catch(e => e);
+
+            expect(error.code).toBe(AdapterErrorCode.NOT_SUPPORTED);
+            expect(error.message).toContain(method);
+            expect(user.updateManyAndReturn).not.toHaveBeenCalled();
+        });
+
+        it.each(["postgresql", "cockroachdb", "sqlite"] as const)("should run on %s", async provider => {
+            const { adapter, txUser } = setup({ provider });
+            txUser.updateManyAndReturn!.mockResolvedValue([{ id: "1" }]);
+            txUser.findMany!.mockResolvedValue([{ id: "1", age: 11 }]);
+
+            await expect(
+                adapter.incrementManyReturning("age", 1, {}, { select: { id: true, age: true } }),
+            ).resolves.toEqual([{ id: "1", age: 11 }]);
+        });
+
+        it("should reuse an active transaction client", async () => {
+            const { adapter, prisma, txUser, tx } = setup();
+            txUser.updateManyAndReturn!.mockResolvedValue([{ id: "1" }]);
+            txUser.findMany!.mockResolvedValue([{ id: "1" }]);
+
+            await adapter.incrementManyReturning("age", 1, {}, { db: tx, select: { id: true } });
+
+            expect(prisma.$transaction).not.toHaveBeenCalled();
+            expect(txUser.updateManyAndReturn).toHaveBeenCalledTimes(1);
+            expect(txUser.findMany).toHaveBeenCalledTimes(1);
+        });
+
+        it("should use options.db without select/relations", async () => {
+            const { adapter, user, txUser, tx } = setup();
+            txUser.updateManyAndReturn!.mockResolvedValue([{ id: "1" }]);
+
+            await adapter.divideManyReturning("age", 2, {}, { db: tx });
+
+            expect(txUser.updateManyAndReturn).toHaveBeenCalledTimes(1);
+            expect(user.updateManyAndReturn).not.toHaveBeenCalled();
+        });
+
+        it("should map errors using the method name", async () => {
+            const { adapter, user } = setup();
+            user.updateManyAndReturn!.mockRejectedValue(prismaError("PrismaClientValidationError"));
+
+            const error = await adapter.multiplyManyReturning("age", 2, {}).catch(e => e);
+
+            expect(error.code).toBe(AdapterErrorCode.INVALID_DATA);
+            expect(error.message).toContain("multiplyManyReturning");
+        });
+    });
+
     describe("aggregations", () => {
         it.each([
             ["sum", "_sum"],
@@ -1920,7 +2092,7 @@ describe("VSRepoPrisma7Adapter", () => {
             expect((user as any)[delegateMethod].mock.calls[0][0].include).toEqual({ posts: postsArgs });
         });
 
-        it("should apply the relationsOptions on the re-read of createManyReturning and updateManyReturning", async () => {
+        it("should apply the relationsOptions on the re-read of createManyReturning, updateManyReturning and the atomic *ManyReturning", async () => {
             const { adapter, txUser } = setup();
             txUser.createManyAndReturn!.mockResolvedValue([{ id: "1" }]);
             txUser.updateManyAndReturn!.mockResolvedValue([{ id: "1" }]);
@@ -1928,6 +2100,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
             await adapter.createManyReturning([{ name: "A" }], { relations: { posts: true }, relationsOptions });
             await adapter.updateManyReturning({}, { name: "B" }, { relations: { posts: true }, relationsOptions });
+            await adapter.incrementManyReturning("age", 1, {}, { relations: { posts: true }, relationsOptions });
 
             expect(txUser.findMany).toHaveBeenNthCalledWith(1, {
                 include: { posts: postsArgs },
@@ -1937,8 +2110,14 @@ describe("VSRepoPrisma7Adapter", () => {
                 include: { posts: postsArgs },
                 where: { id: { in: ["1"] } },
             });
+            expect(txUser.findMany).toHaveBeenNthCalledWith(3, {
+                include: { posts: postsArgs },
+                where: { id: { in: ["1"] } },
+            });
             expect(txUser.createManyAndReturn!.mock.calls[0]![0].include).toBeUndefined();
-            expect(txUser.updateManyAndReturn!.mock.calls[0]![0].include).toBeUndefined();
+            for (const [arg] of txUser.updateManyAndReturn!.mock.calls) {
+                expect(arg.include).toBeUndefined();
+            }
         });
 
         it("should apply the relationsOptions on the re-read of deleteManyReturning", async () => {

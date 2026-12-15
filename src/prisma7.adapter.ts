@@ -159,8 +159,9 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     }
 
     /**
-     * `createManyReturning` and `updateManyReturning` rely on Prisma's `createManyAndReturn` /
-     * `updateManyAndReturn`, which only exist on PostgreSQL, CockroachDB and SQLite.
+     * `createManyReturning`, `updateManyReturning` and the atomic `*ManyReturning` methods rely on
+     * Prisma's `createManyAndReturn` / `updateManyAndReturn`, which only exist on PostgreSQL,
+     * CockroachDB and SQLite.
      */
     private assertReturningManySupported(methodName: string): void {
         if (RETURNING_MANY_PROVIDERS.has(this.provider)) return;
@@ -299,6 +300,61 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
             const result = await this.getPrismaRepository(options?.db).updateMany(arg);
 
             return result.count;
+        } catch (error) {
+            throw mapPrismaError(error, methodName);
+        }
+    }
+
+    /**
+     * Same atomic write as `atomicUpdateMany`, returning the updated records
+     * instead of the affected-row count — the `updateManyReturning` flow with
+     * `{ field: { <op>: value } }` as the data: a single `updateManyAndReturn`
+     * when no `select`/`relations` are asked for, otherwise the update runs
+     * inside a transaction and the records are re-read by primary key with the
+     * read options applied. Rejects with `NOT_SUPPORTED` on providers without
+     * `updateManyAndReturn` (MySQL and SQL Server).
+     */
+    private async atomicUpdateManyReturning<K extends NumericKeys<T>>(
+        operation: "increment" | "decrement" | "multiply" | "divide",
+        field: K,
+        value: NonNullable<UnwrapReference<T[K]>>,
+        where: VSRepoWhere<T>,
+        options?: SimpleAdapterMethodOptions<T>,
+    ): Promise<T[]> {
+        const methodName = `${operation}ManyReturning`;
+
+        try {
+            this.assertReturningManySupported(methodName);
+
+            const readArg = this.resolveSimpleReadArg(options);
+            const arg = {
+                where: this.parseWhere(where),
+                data: { [field]: { [operation]: value } },
+            };
+
+            this.logger.logDebug(`Resolved Prisma args for ${methodName}:`, { ...readArg, ...arg });
+
+            let result: any;
+
+            if (!readArg.select && !readArg.include) {
+                result = await this.getPrismaRepository(options?.db).updateManyAndReturn(arg);
+            } else {
+                result = await this.runTransactional(options?.db, async tx => {
+                    const repo = this.getPrismaRepository(tx);
+                    const updated = await repo.updateManyAndReturn({ ...arg, select: { [this.pkName]: true } });
+
+                    if (updated.length === 0) return [];
+
+                    const idsUpdated = updated.map((_: any) => _[this.pkName]);
+
+                    return await repo.findMany({
+                        ...readArg,
+                        where: { [this.pkName]: { in: idsUpdated } },
+                    });
+                });
+            }
+
+            return result;
         } catch (error) {
             throw mapPrismaError(error, methodName);
         }
@@ -850,6 +906,21 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     }
 
     /**
+     * Same as {@link VSRepoPrisma7Adapter.incrementMany}, but returns the updated
+     * records instead of the count of affected rows.
+     *
+     * Rejects with `NOT_SUPPORTED` on providers without `updateManyAndReturn` (MySQL and SQL Server).
+     */
+    async incrementManyReturning<K extends NumericKeys<T>>(
+        field: K,
+        value: NonNullable<UnwrapReference<T[K]>>,
+        where: VSRepoWhere<T>,
+        options?: SimpleAdapterMethodOptions<T>,
+    ): Promise<T[]> {
+        return this.atomicUpdateManyReturning("increment", field, value, where, options);
+    }
+
+    /**
      * Atomically subtracts `value` from `field` on every record matching `where`,
      * via Prisma's native `{ field: { decrement: value } }` write.
      */
@@ -860,6 +931,21 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         options?: RestrictAdapterMethodOptions<T>,
     ): Promise<number> {
         return this.atomicUpdateMany("decrement", field, value, where, options);
+    }
+
+    /**
+     * Same as {@link VSRepoPrisma7Adapter.decrementMany}, but returns the updated
+     * records instead of the count of affected rows.
+     *
+     * Rejects with `NOT_SUPPORTED` on providers without `updateManyAndReturn` (MySQL and SQL Server).
+     */
+    async decrementManyReturning<K extends NumericKeys<T>>(
+        field: K,
+        value: NonNullable<UnwrapReference<T[K]>>,
+        where: VSRepoWhere<T>,
+        options?: SimpleAdapterMethodOptions<T>,
+    ): Promise<T[]> {
+        return this.atomicUpdateManyReturning("decrement", field, value, where, options);
     }
 
     /**
@@ -876,6 +962,21 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     }
 
     /**
+     * Same as {@link VSRepoPrisma7Adapter.multiplyMany}, but returns the updated
+     * records instead of the count of affected rows.
+     *
+     * Rejects with `NOT_SUPPORTED` on providers without `updateManyAndReturn` (MySQL and SQL Server).
+     */
+    async multiplyManyReturning<K extends NumericKeys<T>>(
+        field: K,
+        value: NonNullable<UnwrapReference<T[K]>>,
+        where: VSRepoWhere<T>,
+        options?: SimpleAdapterMethodOptions<T>,
+    ): Promise<T[]> {
+        return this.atomicUpdateManyReturning("multiply", field, value, where, options);
+    }
+
+    /**
      * Atomically divides `field` by `value` on every record matching `where`,
      * via Prisma's native `{ field: { divide: value } }` write.
      */
@@ -886,6 +987,21 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         options?: RestrictAdapterMethodOptions<T>,
     ): Promise<number> {
         return this.atomicUpdateMany("divide", field, value, where, options);
+    }
+
+    /**
+     * Same as {@link VSRepoPrisma7Adapter.divideMany}, but returns the updated
+     * records instead of the count of affected rows.
+     *
+     * Rejects with `NOT_SUPPORTED` on providers without `updateManyAndReturn` (MySQL and SQL Server).
+     */
+    async divideManyReturning<K extends NumericKeys<T>>(
+        field: K,
+        value: NonNullable<UnwrapReference<T[K]>>,
+        where: VSRepoWhere<T>,
+        options?: SimpleAdapterMethodOptions<T>,
+    ): Promise<T[]> {
+        return this.atomicUpdateManyReturning("divide", field, value, where, options);
     }
 
     /**

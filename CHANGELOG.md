@@ -6,6 +6,30 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased] - 2026-12-15
+
+### Added
+
+- **Atomic `*ManyReturning` methods.** `incrementManyReturning`, `decrementManyReturning`, `multiplyManyReturning` and `divideManyReturning` apply the same server-side atomic write as their `*Many` counterparts to every record matching `where`, but return the updated records instead of the affected-row count (an empty array when nothing matches). They are built on Prisma's `updateManyAndReturn` and follow the `updateManyReturning` flow: without `select`/`relations` it's a single `updateManyAndReturn` call, with them the records are re-read by primary key inside a transaction (reusing `options.db` when it's already a transaction client), with `relationsOptions` applied on the re-read. Since `updateManyAndReturn` only exists on PostgreSQL, CockroachDB and SQLite, they reject with `NOT_SUPPORTED` on MySQL and SQL Server before touching the database
+
+### Changed
+
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.11`**
+
+---
+
+## [Unreleased] - 2026-12-15 (Português)
+
+### Adicionado
+
+- **Métodos atômicos `*ManyReturning`.** `incrementManyReturning`, `decrementManyReturning`, `multiplyManyReturning` e `divideManyReturning` aplicam a mesma escrita atômica server-side das versões `*Many` em todo registro que casa com `where`, mas retornam os registros atualizados em vez da quantidade de linhas afetadas (um array vazio quando nada casa). Eles são baseados no `updateManyAndReturn` do Prisma e seguem o fluxo do `updateManyReturning`: sem `select`/`relations` é uma única chamada `updateManyAndReturn`, com eles os registros são relidos pela primary key dentro de uma transaction (reaproveitando `options.db` quando já é um transaction client), com o `relationsOptions` aplicado na releitura. Como o `updateManyAndReturn` só existe em PostgreSQL, CockroachDB e SQLite, eles rejeitam com `NOT_SUPPORTED` em MySQL e SQL Server antes de tocar no banco
+
+### Alterado
+
+- **Peer dependency `vsrepo` elevada pra `^3.0.0-dev.11`**
+
+---
+
 ## [2.0.0-dev.8] - 2026-12-14
 
 ### Changed
