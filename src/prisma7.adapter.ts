@@ -14,6 +14,7 @@ import {
     VSLogLevel,
     VSRepoAdapter,
     VSRepoAdapterError,
+    VSRepoEntityFields,
     VSRepoTransactionOptions,
     VSRepoWhere,
     WithIgnoreConflicts,
@@ -28,6 +29,7 @@ import { parsePrismaWriteData } from "./parsers/data.parser.js";
 import { mapPrismaError } from "./resolvers/map-prisma-error.resolver.js";
 import { resolveProvider } from "./resolvers/resolve-provider.resolver.js";
 import { validatePrismaClient } from "./validators/validate-prisma-client.validator.js";
+import { describePrismaEntityFields } from "./utils/entity-fields.util.js";
 import { AdapterRelations } from "./types/adapter-relations.type.js";
 import { Prisma7AdapterConfig } from "./types/adapter-config.type.js";
 import { PrismaProvider } from "./types/prisma-provider.type.js";
@@ -1050,6 +1052,16 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
      */
     override getPkName(): string {
         return this.pkName;
+    }
+
+    /**
+     * Returns the scalar fields and relations of the model, from Prisma Client's runtime data model, so `VSRepository`
+     * can validate the field names of dynamic methods. The cardinality of a relation is the one of its `relations`
+     * config, then `isList`; without either it is left out. If the client doesn't expose the runtime data model, only
+     * the scalar fields are returned (from `delegate.fields`), and what depends on the relations isn't validated.
+     */
+    override getEntityFields(): VSRepoEntityFields {
+        return describePrismaEntityFields(this.prisma, this.modelName, this.relations);
     }
 
     /**

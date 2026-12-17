@@ -40,6 +40,7 @@
     - [`relationsOptions` in method options (read)](#relationsoptions-in-method-options-read)
 - [Atomic and aggregation methods](#atomic-and-aggregation-methods)
 - [`createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` don't support nested writes](#createmanycreatemanyreturningupdatemanyupdatemanyreturning-dont-support-nested-writes)
+- [Validation of dynamic methods](#validation-of-dynamic-methods)
 - [Provider-specific limitations](#provider-specific-limitations)
 - [Transactions](#transactions)
     - [Nested transactions](#nested-transactions)
@@ -375,6 +376,14 @@ const mostExpensive = await productRepository.max("price");
 `createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` (regardless of its value), the adapter throws a `VSRepoAdapterError` naming the offending field. For a full nested write, use `create`/`update`/`save` one record at a time, or wrap several `save` calls in a `saveMany`/`transaction`.
 
 > Note on return order: `createManyReturning` and `updateManyReturning` don't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` they are a single `createManyAndReturn`/`updateManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted/updated rows by primary key, inside a transaction). Either way, don't rely on the order matching the input. The atomic `*ManyReturning` methods follow the same pattern, so don't rely on their return order either.
+
+## Validation of dynamic methods
+
+The adapter implements `getEntityFields()`, so `VSRepository` can check, when it resolves the dynamic methods, that the fields in their names exist (see `validateDynamicMethods` in `vsrepo`). The model is read from Prisma Client's runtime data model (`_runtimeDataModel`, an internal property of the client, which clients created with `$extends` inherit):
+
+- `scalarFields`: scalars and enums (`Unsupported` columns are left out). No relation is listed, since Prisma has no filter by a relation's key: the foreign key column (`authorId`) is the scalar field to use, so `findByAuthorId(id)` is valid and `findByAuthor(id)` isn't.
+- `relations`: every relation, each with the scalar fields of the related model (`findByPostsSomeTitle`, `findByAddressWithCity`) and its cardinality. The cardinality comes from the `mode` of the relation in the constructor's [`relations`](#relations-in-the-constructor-write) (`oto`/`mto` are to-one, `otm`/`mtm` are to-many) and, for a relation that isn't configured there, from `isList` of the runtime data model. The `prisma-client` generator strips `isList` from it, so a relation that is in neither has no cardinality, and only the check that `Some`/`Every`/`None` need to-many and `With`/`Without` need to-one is skipped for it.
+- If the client doesn't expose the runtime data model (it is an internal property, so a future Prisma version could change it), the adapter falls back to `delegate.fields` (public, scalars only) and leaves `relations` out: what depends on the relations isn't validated, instead of reporting problems that can't be proved.
 
 ## Provider-specific limitations
 

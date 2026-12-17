@@ -40,6 +40,7 @@ Implementação de `VSRepoAdapter` para o [VSRepository v3](https://github.com/V
     - [`relationsOptions` nas options (leitura)](#relationsoptions-nas-options-leitura)
 - [Métodos atômicos e de agregação](#métodos-atômicos-e-de-agregação)
 - [`createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` não suportam nested writes](#createmanycreatemanyreturningupdatemanyupdatemanyreturning-não-suportam-nested-writes)
+- [Validação dos métodos dinâmicos](#validação-dos-métodos-dinâmicos)
 - [Limitações por provider](#limitações-por-provider)
 - [Transactions](#transactions)
     - [Nested transactions](#nested-transactions)
@@ -375,6 +376,14 @@ const mostExpensive = await productRepository.max("price");
 `createMany`, `createManyReturning`, `updateMany` e `updateManyReturning` só aceitam campos escalares no `data`. Se seu payload incluir um campo configurado em `relations` (independente do valor), o adapter lança um `VSRepoAdapterError` apontando o campo problemático. Pra um nested write completo, use `create`/`update`/`save` registro por registro, ou envolva várias chamadas de `save` num `saveMany`/`transaction`.
 
 > Nota sobre a ordem de retorno: `createManyReturning` e `updateManyReturning` não garantem que os registros devolvidos seguem a ordem do payload de entrada (`objs`). Sem `select`/`relations` eles são uma única chamada `createManyAndReturn`/`updateManyAndReturn`; com eles, o resultado vem de um segundo `findMany` (re-buscando as linhas inseridas/atualizadas pela primary key, dentro de uma transaction). Em qualquer caso, não conte com a ordem batendo com a da entrada. Os métodos atômicos `*ManyReturning` seguem o mesmo padrão, então também não conte com a ordem de retorno deles.
+
+## Validação dos métodos dinâmicos
+
+O adapter implementa `getEntityFields()`, então o `VSRepository` consegue conferir, quando resolve os métodos dinâmicos, se os campos presentes nos nomes existem (veja `validateDynamicMethods` no `vsrepo`). O model é lido do data model de runtime do Prisma Client (`_runtimeDataModel`, uma propriedade interna do client, que clients criados com `$extends` herdam):
+
+- `scalarFields`: escalares e enums (colunas `Unsupported` ficam de fora). Nenhuma relation é listada, já que o Prisma não tem filtro pela chave de uma relation: a coluna da chave estrangeira (`authorId`) é o campo escalar a usar, então `findByAuthorId(id)` é válido e `findByAuthor(id)` não é.
+- `relations`: toda relation, cada uma com os campos escalares do model relacionado (`findByPostsSomeTitle`, `findByAddressWithCity`) e sua cardinalidade. A cardinalidade vem do `mode` da relation no [`relations`](#relations-no-construtor-escrita) do construtor (`oto`/`mto` são to-one, `otm`/`mtm` são to-many) e, para uma relation que não está configurada lá, do `isList` do data model de runtime. O gerador `prisma-client` remove o `isList` dele, então uma relation que não está em nenhum dos dois fica sem cardinalidade, e só a checagem de que `Some`/`Every`/`None` exigem to-many e `With`/`Without` exigem to-one é pulada para ela.
+- Se o client não expõe o data model de runtime (é uma propriedade interna, então uma versão futura do Prisma pode mudá-la), o adapter usa como fallback o `delegate.fields` (público, só escalares) e deixa `relations` de fora: o que depende das relations não é validado, em vez de reportar problemas que não dá para provar.
 
 ## Limitações por provider
 

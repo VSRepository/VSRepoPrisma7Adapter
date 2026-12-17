@@ -211,6 +211,54 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             });
         });
 
+        describe("getEntityFields", () => {
+            it("should describe the model from the runtime data model of the real client", () => {
+                const fields = users.getEntityFields();
+
+                expect(fields.scalarFields).toEqual(
+                    expect.arrayContaining(["id", "email", "name", "balance", "bonusPoints"]),
+                );
+                expect(fields.scalarFields).not.toContain("posts");
+                expect(fields.scalarFields).not.toContain("address");
+
+                expect(Object.keys(fields.relations ?? {}).sort()).toEqual(["address", "posts"]);
+                expect(fields.relations?.posts?.kind).toBe("to-many");
+                expect(fields.relations?.address?.kind).toBe("to-one");
+            });
+
+            it("should list the scalar fields of the related model, FK included and relations left out", () => {
+                const postFields = users.getEntityFields().relations?.posts?.scalarFields?.();
+
+                expect(postFields).toEqual(expect.arrayContaining(["id", "title", "authorId"]));
+                expect(postFields).not.toContain("author");
+                expect(postFields).not.toContain("tags");
+            });
+
+            it("should describe the relations of an adapter without a relations config, with the cardinality only if the client has it", () => {
+                const unconfigured = new VSRepoPrisma7Adapter<UserRow>(prisma, {
+                    modelName: "user",
+                    pkName: "id",
+                    logLevel: VSLogLevel.NONE,
+                });
+                const relations = unconfigured.getEntityFields().relations;
+
+                expect(Object.keys(relations ?? {}).sort()).toEqual(["address", "posts"]);
+                expect(relations?.posts?.scalarFields?.()).toEqual(expect.arrayContaining(["id", "title", "authorId"]));
+                // `isList` is stripped by the `prisma-client` generator: left out, never guessed.
+                expect([undefined, "to-many"]).toContain(relations?.posts?.kind);
+                expect([undefined, "to-one"]).toContain(relations?.address?.kind);
+            });
+
+            it("should handle the circular relations of the other models", () => {
+                const relations = posts.getEntityFields().relations;
+
+                expect(relations?.author?.kind).toBe("to-one");
+                expect(relations?.author?.scalarFields?.()).toContain("email");
+                expect(relations?.tags?.kind).toBe("to-many");
+                expect(addresses.getEntityFields().relations?.user?.kind).toBe("to-one");
+            });
+        });
+
         describe("reads", () => {
             it("should create a record and apply database defaults", async () => {
                 const created = await users.create({ email: "john@mail.com", name: "John" });

@@ -1,0 +1,104 @@
+import type { VSRepoEntityFields, VSRepoRelationField } from "vsrepo";
+
+/**
+ * What the adapter reads of `PrismaClient._runtimeDataModel` (its `RuntimeDataModel`). `isList` is only there when the
+ * client was generated with a full data model: the `prisma-client` generator prunes the fields to `name`, `kind`,
+ * `type`, `relationName` and `dbName`.
+ */
+type RuntimeField = { name: string; kind: string; isList?: boolean; type?: string };
+type RuntimeModel = { fields: readonly RuntimeField[] };
+type RuntimeDataModel = { models: Readonly<Record<string, RuntimeModel>> };
+
+/** Relations are `object`; `unsupported` columns can't be used in a filter. Scalars and enums can. */
+const NOT_FILTERABLE_BY_VALUE = new Set(["object", "unsupported"]);
+
+/**
+ * The data model Prisma Client keeps at runtime. It is an internal property (`_runtimeDataModel`) that the client sets in its
+ * constructor, and clients created with `$extends` inherit it through their prototype chain. Returns `undefined`
+ * when it isn't there or doesn't look like it should, so the caller can degrade instead of failing.
+ */
+function readRuntimeDataModel(prisma: unknown): RuntimeDataModel | undefined {
+    const dataModel = (prisma as { _runtimeDataModel?: unknown } | null | undefined)?._runtimeDataModel;
+
+    if (typeof dataModel !== "object" || dataModel === null) return undefined;
+
+    const models = (dataModel as { models?: unknown }).models;
+
+    return typeof models === "object" && models !== null ? (dataModel as RuntimeDataModel) : undefined;
+}
+
+/** The delegate is `prisma.user` while the model is `User`: `$name` has the latter, and a case-insensitive match covers its absence. */
+function findModel(dataModel: RuntimeDataModel, delegate: { $name?: unknown }, modelName: string) {
+    const name = typeof delegate.$name === "string" ? delegate.$name : modelName;
+    const direct = dataModel.models[name];
+
+    if (direct) return direct;
+
+    const lower = name.toLowerCase();
+
+    return Object.entries(dataModel.models).find(([key]) => key.toLowerCase() === lower)?.[1];
+}
+
+/** The part of the constructor's `relations` config (`AdapterRelations`) that tells the cardinality. */
+type ConfiguredRelations = Readonly<Record<string, { mode?: string } | undefined>>;
+
+const configuredKind = (relations: ConfiguredRelations | undefined, name: string) => {
+    switch (relations?.[name]?.mode) {
+        case "oto":
+        case "mto":
+            return "to-one";
+        case "otm":
+        case "mtm":
+            return "to-many";
+        default:
+            return;
+    }
+};
+
+const scalarFieldsOf = (model: RuntimeModel) =>
+    model.fields.filter(field => !NOT_FILTERABLE_BY_VALUE.has(field.kind)).map(field => field.name);
+
+/**
+ * Describes the fields of a model for `VSRepoAdapter.getEntityFields()`, from Prisma Client's runtime data model.
+ *
+ * - `scalarFields`: scalars and enums. Prisma has no filter by a relation's key (`{ author: 1 }` isn't valid, the FK
+ *   column `authorId` is the scalar one), so no relation is listed in it, nor in the `scalarFields()` of a relation.
+ * - `relations`: every relation, each with the scalar fields of the related model, resolved lazily, and its
+ *   cardinality, which comes from, in this order: the `mode` of the relation in the `relations` config of the adapter
+ *   (`oto`/`mto` are to-one, `otm`/`mtm` are to-many), then `isList` of the runtime data model. When neither is there,
+ *   `kind` is left out, which makes the validation skip only the cardinality checks.
+ *
+ * If the runtime data model isn't available, it falls back to `delegate.fields` (public, scalars only) and leaves
+ * `relations` out, which makes the validation skip what depends on the relations.
+ */
+export function describePrismaEntityFields(
+    prisma: unknown,
+    modelName: string,
+    configuredRelations?: ConfiguredRelations,
+): VSRepoEntityFields {
+    const delegate = (prisma as Record<string, { fields: object; $name?: unknown }>)[modelName]!;
+    const dataModel = readRuntimeDataModel(prisma);
+    const model = dataModel && findModel(dataModel, delegate, modelName);
+
+    if (!dataModel || !model) return { scalarFields: Object.keys(delegate.fields) };
+
+    const relations: Record<string, VSRepoRelationField> = {};
+
+    for (const field of model.fields) {
+        if (field.kind !== "object") continue;
+
+        const target = field.type === undefined ? undefined : dataModel.models[field.type];
+        const relation: VSRepoRelationField = {};
+        const kind =
+            configuredKind(configuredRelations, field.name) ??
+            (typeof field.isList === "boolean" ? (field.isList ? "to-many" : "to-one") : undefined);
+
+        if (kind) relation.kind = kind;
+
+        if (target) relation.scalarFields = () => scalarFieldsOf(target);
+
+        relations[field.name] = relation;
+    }
+
+    return { scalarFields: scalarFieldsOf(model), relations };
+}
