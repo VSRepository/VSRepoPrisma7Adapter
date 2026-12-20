@@ -54,7 +54,7 @@
 ## Installation
 
 ```bash
-npm install vsrepo@dev @prisma/client @vsrepo/prisma7-adapter@dev
+npm install vsrepo@dev @prisma/client@7 @vsrepo/prisma7-adapter@dev
 ```
 
 While `2.0.0` is in development, install both `vsrepo` and `@vsrepo/prisma7-adapter` with the `dev` tag.
@@ -62,24 +62,19 @@ While `2.0.0` is in development, install both `vsrepo` and `@vsrepo/prisma7-adap
 ## Basic usage
 
 ```typescript
-import { VSRepository, VSLogLevel } from "vsrepo";
+import { VSRepository } from "vsrepo";
 import { Prisma7Adapter, Prisma7OrmTypes } from "@vsrepo/prisma7-adapter";
-import { Prisma, PrismaClient } from "./generated/prisma/client";
+import { PrismaClient, User } from "./generated/prisma/client";
 import { prisma } from "./prisma";
 
-type User = Prisma.UserGetPayload<{ include: { posts: true } }>;
 type MyOrmTypes = Prisma7OrmTypes<PrismaClient>;
 
-class UserRepository extends VSRepository<User, string, MyOrmTypes> {
+class UserRepository extends VSRepository<User, number, MyOrmTypes> {
     constructor() {
         super({
             adapter: new Prisma7Adapter(prisma, {
                 modelName: "user",
                 pkName: "id",
-                relations: {
-                    posts: { mode: "otm", pk: "id" },
-                },
-                logLevel: VSLogLevel.WARN,
             }),
         });
     }
@@ -87,10 +82,8 @@ class UserRepository extends VSRepository<User, string, MyOrmTypes> {
 
 const userRepository = new UserRepository();
 
-const user = await userRepository.get("...", { relations: { posts: true } }); // by primary key
+const user = await userRepository.get(1); // by primary key
 ```
-
-Here the `relations` you pass in the method `options` — shaped like `{ field: true }` — is transformed into a Prisma `include` by the adapter (see [`relations` in method options (read)](#relations-in-method-options-read)). If you supply `select`, the `relations`/`include` is ignored. Don't confuse it with the constructor-config `relations`, which describes how relation fields are resolved in write payloads — the difference is explained in [The two `relations`](#the-two-relations).
 
 `Prisma7OrmTypes<DB>` ties `VSRepository`'s `getDbClient()`/`transaction()` return types to your real, generated Prisma types — see [Transactions](#transactions).
 
@@ -142,7 +135,6 @@ The name `relations` appears in **two different places** in the API, with **diff
 | Where you define it   | `new Prisma7Adapter(prisma, { relations: ... })`                                                                                                                                                                                    | `repository.get(where, { relations: ... })` — and other methods                                      |
 | Shape                 | One **config object** per field (`{ mode, pk, onUpdate?, onDisconnect?, fkHere?, fkThere? }`)                                                                                                                                       | One **`true`/sub-object** per field: `{ posts: true }`                                               |
 | Purpose               | **Write** — when a `create`/`update`/`upsert`/`save` payload contains a relation field, tells the adapter how to turn it into a Prisma nested write (`create`/`connect`/`connectOrCreate`/`upsert`/`disconnect`/`deleteMany`/`set`) | **Read** — eager loading: which relations to fetch alongside the result (becomes a Prisma `include`) |
-| Consumed by           | `parsePrismaWriteData` (write resolver)                                                                                                                                                                                             | `parsePrismaInclude` (via `resolveReadArg`)                                                          |
 | Depends on the other? | No — it only affects writes                                                                                                                                                                                                         | No — it works even with no `relations` in the constructor                                            |
 
 Neither depends on the other: the method-options `relations` does eager loading even when the constructor has no `relations`, and the constructor `relations` governs write behavior even if you never pass `relations` in options. The two subsections below cover each one.
@@ -243,9 +235,9 @@ relations: { user: { mode: "oto", pk: "id", fkHere: "userId" } }
 **What the adapter does:**
 
 - **`allowOmitPk: false`** (default) — throws a `VSRepoAdapterError` (`INVALID_DATA`) **before** touching the database, explaining what to do. Payloads without a primary key (e.g. a plain `create`), or without the relation object, are not affected.
-- **`allowOmitPk: true`** — drops the primary key from `create` and `update`. Records that already exist are still found through `where: { id }`, so **updates work normally**. The catch is the `create` branch of `save`: if the record doesn't exist yet, it is created with a **database-generated primary key, not the one you sent** — and nothing warns you.
+- **`allowOmitPk: true`** — drops the primary key from `create` and `update`. Records that already exist are still found through `where: { id }`, so **updates work normally**. The catch is the `create` branch of `save`: if the record doesn't exist yet, it is created with a **database-generated primary key, not the one you sent**.
 
-**When to turn it on.** Only if you really need it, and only if it's not your application that manages the ids — i.e. the database generates them (`autoincrement`, `uuid()`/`cuid()` defaults, sequences...). If your application assigns the ids (client-generated UUIDs, ids imported from another system, ids that other records already reference), keep it **off**: a record that doesn't exist would silently be stored under a different id.
+**When to turn it on.** Only if you really need it, and only if it's not your application that manages the ids — i.e. the database generates them (`autoincrement`, `uuid()`/`cuid()` defaults, sequences...). If your application assigns the ids, keep it **off**: a record that doesn't exist would silently be stored under a different id.
 
 **Ways around it, without `allowOmitPk`:**
 
@@ -282,9 +274,9 @@ const user = await userRepository.get(
 );
 ```
 
-This object is turned into a Prisma `include` by the adapter (`parsePrismaInclude`). It does **not** use the constructor's `relations` config: it's purely a read-side option and works even with no `relations` in the config.
+This object is turned into a Prisma `include` by the adapter. It does **not** use the constructor's `relations` config: it's purely a read-side option and works even with no `relations` in the config.
 
-The `select` and `relations` you pass in the options are turned into a Prisma `select` (`parsePrismaSelect`) and a Prisma `include` (`parsePrismaInclude`), respectively. When `select` is provided, the `include` derived from `relations` is discarded (`undefined`), because Prisma doesn't allow combining `include` and `select` in a single query. In other words, if you're already using `select`, the `relations` object becomes redundant — so it's optional. Here's the resolved logic (from `resolveReadArg`):
+The `select` and `relations` you pass in the options are turned into a Prisma `select` and a Prisma `include`, respectively. When `select` is provided, the `include` derived from `relations` is discarded (`undefined`), because Prisma doesn't allow combining `include` and `select` in a single query. In other words, if you're already using `select`, the `relations` object becomes redundant — so it's optional. Here's the resolved logic:
 
 ```ts
 const prismaSelect = options.select && parsePrismaSelect(options.select, options.relationsOptions, provider);
@@ -342,7 +334,7 @@ Things to know:
 
 ## Atomic and aggregation methods
 
-The adapter implements the 16 abstract methods `VSRepository`'s `increment`/`decrement`/`multiply`/`divide`, their `*Many` and `*ManyReturning` counterparts, and `sum`/`average`/`min`/`max` delegate to: `incrementOne`, `decrementOne`, `multiplyOne`, `divideOne`, `incrementMany`, `incrementManyReturning`, `decrementMany`, `decrementManyReturning`, `multiplyMany`, `multiplyManyReturning`, `divideMany`, `divideManyReturning`, `sum`, `average`, `min`, `max`.
+The adapter implements the 16 abstract methods `VSRepository`'s `increment`/`decrement`/`multiply`/`divide`, their `*Many` and `*ManyReturning` counterparts, and `sum`/`average`/`min`/`max` delegate to:
 
 - `incrementOne`/`decrementOne`/`multiplyOne`/`divideOne` translate directly into Prisma's native single-field atomic write — `data: { [field]: { increment: value } }` (and `decrement`/`multiply`/`divide`) — so the operation is evaluated **server-side** against the row's _current_ value (`UPDATE ... SET field = field + value`), not as a fetch-then-save round trip on the client. Prisma's `update()` already returns the row reflecting the state _after_ the write, so the adapter never issues a follow-up read.
 - `incrementMany`/`decrementMany`/`multiplyMany`/`divideMany` apply that same native write to **every** record matching `where`, through Prisma's `updateMany`, also evaluated server-side. They return the affected-row count (`number`) instead of the records.
@@ -369,19 +361,17 @@ const cheapest = await productRepository.min("price");
 const mostExpensive = await productRepository.max("price");
 ```
 
-**Decimal fields** (`Prisma.Decimal`) are fully supported as the `field` for all of these methods — `value` for the atomic methods is passed straight through to Prisma (which accepts a `number`, `string`, or `Decimal`/`DecimalJsLike`), and the aggregate methods always normalize the result to a `number`, never a `Decimal` instance.
-
 ## `createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` don't support nested writes
 
-`createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` (regardless of its value), the adapter throws a `VSRepoAdapterError` naming the offending field. For a full nested write, use `create`/`update`/`save` one record at a time, or wrap several `save` calls in a `saveMany`/`transaction`.
+`createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` (regardless of its value), the adapter throws a `VSRepoAdapterError` naming the offending field.
 
-> Note on return order: `createManyReturning` and `updateManyReturning` don't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` they are a single `createManyAndReturn`/`updateManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted/updated rows by primary key, inside a transaction). Either way, don't rely on the order matching the input. The atomic `*ManyReturning` methods follow the same pattern, so don't rely on their return order either.
+> Note on return order: `createManyReturning` don't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` it is a single `createManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted rows by primary key, inside a transaction). Either way, don't rely on the order matching the input.
 
 ## Validation of dynamic methods
 
 The adapter implements `getEntityFields()`, so `VSRepository` can check, when it resolves the dynamic methods, that the fields in their names exist (see `validateDynamicMethods` in `vsrepo`). The model is read from Prisma Client's runtime data model (`_runtimeDataModel`, an internal property of the client, which clients created with `$extends` inherit):
 
-- `scalarFields`: scalars and enums (`Unsupported` columns are left out). No relation is listed, since Prisma has no filter by a relation's key: the foreign key column (`authorId`) is the scalar field to use, so `findByAuthorId(id)` is valid and `findByAuthor(id)` isn't.
+- `scalarFields`: scalars and enums (`Unsupported` columns are left out).
 - `relations`: every relation, each with the scalar fields of the related model (`findByPostsSomeTitle`, `findByAddressWithCity`) and its cardinality. The cardinality comes from the `mode` of the relation in the constructor's [`relations`](#relations-in-the-constructor-write) (`oto`/`mto` are to-one, `otm`/`mtm` are to-many) and, for a relation that isn't configured there, from `isList` of the runtime data model. The `prisma-client` generator strips `isList` from it, so a relation that is in neither has no cardinality, and only the check that `Some`/`Every`/`None` need to-many and `With`/`Without` need to-one is skipped for it.
 - If the client doesn't expose the runtime data model (it is an internal property, so a future Prisma version could change it), the adapter falls back to `delegate.fields` (public, scalars only) and leaves `relations` out: what depends on the relations isn't validated, instead of reporting problems that can't be proved.
 
@@ -481,25 +471,6 @@ await userRepository.transaction(
 ### Starting a transaction without an adapter instance (`execInTransaction`)
 
 `runInTransaction` is an instance method — it opens the transaction on the client the adapter was built with, unless you pass another one in `db`. When you don't have an adapter/repository instance at hand, use the **static** `execInTransaction` instead: it takes the database client explicitly, so you can open a single transaction at bootstrap, inside a service that only receives the `PrismaClient`, or to group writes from several repositories that haven't been instantiated yet.
-
-```typescript
-import { Prisma7Adapter } from "@vsrepo/prisma7-adapter";
-import { VSRepoIsolationLevel } from "vsrepo";
-import { prisma } from "./prisma";
-
-// `userRepository`/`auditLogRepository` are repositories you already built
-// (or plain adapters) — the static method doesn't need an instance of them.
-await Prisma7Adapter.execInTransaction(
-    prisma, // the client the transaction is opened on
-    async tx => {
-        // `tx` is Prisma's interactive transaction client. Pass it as `{ db: tx }`
-        // to any repository call so the call joins this transaction.
-        const user = await userRepository.create({ name: "Maria" }, { db: tx });
-        await auditLogRepository.create({ action: "user.create", userId: user.id }, { db: tx });
-    },
-    { isolationLevel: VSRepoIsolationLevel.SERIALIZABLE, timeoutMs: 5000 },
-);
-```
 
 ### Concurrency in `deleteManyReturning`
 
