@@ -367,7 +367,7 @@ const mostExpensive = await productRepository.max("price");
 
 `createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` (regardless of its value), the adapter throws a `VSRepoAdapterError` naming the offending field.
 
-> Note on return order: `createManyReturning` don't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` it is a single `createManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted rows by primary key, inside a transaction). Either way, don't rely on the order matching the input.
+> Note on return order: `createManyReturning` doesn't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` it is a single `createManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted rows by primary key, inside a transaction). Either way, don't rely on the order matching the input.
 
 ## Validation of dynamic methods
 
