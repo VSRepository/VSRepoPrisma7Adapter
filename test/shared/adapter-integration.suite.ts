@@ -211,6 +211,54 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             });
         });
 
+        describe("getEntityFields", () => {
+            it("should describe the model from the runtime data model of the real client", () => {
+                const fields = users.getEntityFields();
+
+                expect(fields.scalarFields).toEqual(
+                    expect.arrayContaining(["id", "email", "name", "balance", "bonusPoints"]),
+                );
+                expect(fields.scalarFields).not.toContain("posts");
+                expect(fields.scalarFields).not.toContain("address");
+
+                expect(Object.keys(fields.relations ?? {}).sort()).toEqual(["address", "posts"]);
+                expect(fields.relations?.posts?.kind).toBe("to-many");
+                expect(fields.relations?.address?.kind).toBe("to-one");
+            });
+
+            it("should list the scalar fields of the related model, FK included and relations left out", () => {
+                const postFields = users.getEntityFields().relations?.posts?.scalarFields?.();
+
+                expect(postFields).toEqual(expect.arrayContaining(["id", "title", "authorId"]));
+                expect(postFields).not.toContain("author");
+                expect(postFields).not.toContain("tags");
+            });
+
+            it("should describe the relations of an adapter without a relations config, with the cardinality only if the client has it", () => {
+                const unconfigured = new VSRepoPrisma7Adapter<UserRow>(prisma, {
+                    modelName: "user",
+                    pkName: "id",
+                    logLevel: VSLogLevel.NONE,
+                });
+                const relations = unconfigured.getEntityFields().relations;
+
+                expect(Object.keys(relations ?? {}).sort()).toEqual(["address", "posts"]);
+                expect(relations?.posts?.scalarFields?.()).toEqual(expect.arrayContaining(["id", "title", "authorId"]));
+                // `isList` is stripped by the `prisma-client` generator: left out, never guessed.
+                expect([undefined, "to-many"]).toContain(relations?.posts?.kind);
+                expect([undefined, "to-one"]).toContain(relations?.address?.kind);
+            });
+
+            it("should handle the circular relations of the other models", () => {
+                const relations = posts.getEntityFields().relations;
+
+                expect(relations?.author?.kind).toBe("to-one");
+                expect(relations?.author?.scalarFields?.()).toContain("email");
+                expect(relations?.tags?.kind).toBe("to-many");
+                expect(addresses.getEntityFields().relations?.user?.kind).toBe("to-one");
+            });
+        });
+
         describe("reads", () => {
             it("should create a record and apply database defaults", async () => {
                 const created = await users.create({ email: "john@mail.com", name: "John" });
@@ -1522,6 +1570,103 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
 
                 await expect(users.sum("balance")).resolves.toBe(155);
             });
+
+            if (capabilities.returningMany) {
+                it("should apply the *ManyReturning variants and return the updated records", async () => {
+                    await seedDirectory();
+                    const balancesOf = (rows: UserRow[]) => rows.map(r => r.balance).sort((a, b) => a - b);
+
+                    const incremented = await users.incrementManyReturning("balance", 5, { balance: { lte: 20 } });
+                    expect(names(incremented)).toEqual(["Alice", "Bob"]);
+                    expect(balancesOf(incremented)).toEqual([15, 25]);
+
+                    const decremented = await users.decrementManyReturning("balance", 5, {
+                        name: { in: ["Alice", "Bob"] },
+                    });
+                    expect(balancesOf(decremented)).toEqual([10, 20]);
+
+                    const multiplied = await users.multiplyManyReturning("balance", 2, { balance: { gte: 40 } });
+                    expect(balancesOf(multiplied)).toEqual([80, 100]);
+
+                    const divided = await users.divideManyReturning("balance", 2, { balance: { gte: 80 } });
+                    expect(balancesOf(divided)).toEqual([40, 50]);
+                });
+
+                it("should apply select on the *ManyReturning variants", async () => {
+                    await seedDirectory();
+
+                    const updated = await users.incrementManyReturning(
+                        "balance",
+                        5,
+                        { balance: { lte: 20 } },
+                        { select: { name: true, balance: true } },
+                    );
+
+                    expect(names(updated)).toEqual(["Alice", "Bob"]);
+                    expect(updated.map(u => u.balance).sort((a, b) => a - b)).toEqual([15, 25]);
+                    expect(updated[0]).not.toHaveProperty("id");
+                });
+
+                it("should load relations on the *ManyReturning variants", async () => {
+                    const john = await seedUser({
+                        name: "John",
+                        balance: 10,
+                        posts: { create: [{ title: "first" }, { title: "second" }] },
+                    });
+
+                    const [updated] = await users.incrementManyReturning(
+                        "balance",
+                        5,
+                        { id: john.id },
+                        { relations: { posts: true } },
+                    );
+
+                    expect(updated!.balance).toBe(15);
+                    expect(updated!.posts!.map(p => p.title).sort(compareText)).toEqual(["first", "second"]);
+                });
+
+                it("should return an empty array when no record matches a *ManyReturning variant", async () => {
+                    await expect(users.incrementManyReturning("balance", 1, { email: "nobody" })).resolves.toEqual([]);
+                    await expect(
+                        users.divideManyReturning("balance", 2, { email: "nobody" }, { select: { id: true } }),
+                    ).resolves.toEqual([]);
+                });
+
+                it("should apply the *ManyReturning variants inside a transaction", async () => {
+                    await seedDirectory();
+
+                    await users.runInTransaction(async tx => {
+                        const updated = await users.incrementManyReturning(
+                            "balance",
+                            1,
+                            {},
+                            { db: tx, select: { id: true, balance: true } },
+                        );
+                        expect(updated).toHaveLength(5);
+                    });
+
+                    await expect(users.sum("balance")).resolves.toBe(155);
+                });
+            } else {
+                // The provider has no native updateManyAndReturn.
+                it("should reject the *ManyReturning variants with NOT_SUPPORTED without writing anything", async () => {
+                    const john = await seedUser({ name: "John", balance: 10 });
+
+                    for (const run of [
+                        () => users.incrementManyReturning("balance", 5, { id: john.id }),
+                        () => users.decrementManyReturning("balance", 5, { id: john.id }),
+                        () => users.multiplyManyReturning("balance", 2, { id: john.id }),
+                        () => users.divideManyReturning("balance", 2, { id: john.id }),
+                    ]) {
+                        const error = await run().catch(e => e);
+
+                        expect(error).toBeInstanceOf(VSRepoAdapterError);
+                        expect(error.code).toBe(AdapterErrorCode.NOT_SUPPORTED);
+                    }
+
+                    expect((await prisma.user.findFirst()).balance).toBe(10);
+                });
+            }
         });
 
         describe("aggregations", () => {

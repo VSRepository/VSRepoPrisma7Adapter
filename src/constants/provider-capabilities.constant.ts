@@ -11,7 +11,8 @@ export const INSENSITIVE_MODE_PROVIDERS: ReadonlySet<PrismaProvider> = new Set<P
 
 /**
  * Providers that expose `createManyAndReturn` and `updateManyAndReturn`, which
- * `createManyReturning` and `updateManyReturning` are built on.
+ * `createManyReturning`, `updateManyReturning` and the atomic `*ManyReturning`
+ * methods are built on.
  */
 export const RETURNING_MANY_PROVIDERS: ReadonlySet<PrismaProvider> = new Set<PrismaProvider>([
     "postgresql",

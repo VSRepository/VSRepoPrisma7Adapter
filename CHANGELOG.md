@@ -6,6 +6,32 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [2.0.0-dev.9] - 2026-12-20
+
+### Added
+
+- **Atomic `*ManyReturning` methods.** `incrementManyReturning`, `decrementManyReturning`, `multiplyManyReturning` and `divideManyReturning` apply the same server-side atomic write as their `*Many` counterparts to every record matching `where`, but return the updated records instead of the affected-row count (an empty array when nothing matches). They are built on Prisma's `updateManyAndReturn` and follow the `updateManyReturning` flow: without `select`/`relations` it's a single `updateManyAndReturn` call, with them the records are re-read by primary key inside a transaction (reusing `options.db` when it's already a transaction client), with `relationsOptions` applied on the re-read. Since `updateManyAndReturn` only exists on PostgreSQL, CockroachDB and SQLite, they reject with `NOT_SUPPORTED` on MySQL and SQL Server before touching the database
+- **`getEntityFields()`.** Describes the model from Prisma Client's runtime data model (`_runtimeDataModel`) so `vsrepo` can validate the field names of dynamic methods when it resolves them: scalars and enums in `scalarFields`, and every relation with its cardinality and, lazily, the scalar fields of the related model. The cardinality is the `mode` of the relation in the constructor's `relations` config (`oto`/`mto` are to-one, `otm`/`mtm` are to-many), then `isList` of the runtime data model (which the `prisma-client` generator prunes), and is left out when neither is there, so only the cardinality check is skipped for that relation. If the client doesn't expose the runtime data model, it falls back to `delegate.fields` and leaves `relations` out, so what depends on them isn't validated
+
+### Changed
+
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.11`**
+
+---
+
+## [2.0.0-dev.9] - 2026-12-20 (Português)
+
+### Adicionado
+
+- **Métodos atômicos `*ManyReturning`.** `incrementManyReturning`, `decrementManyReturning`, `multiplyManyReturning` e `divideManyReturning` aplicam a mesma escrita atômica server-side das versões `*Many` em todo registro que casa com `where`, mas retornam os registros atualizados em vez da quantidade de linhas afetadas (um array vazio quando nada casa). Eles são baseados no `updateManyAndReturn` do Prisma e seguem o fluxo do `updateManyReturning`: sem `select`/`relations` é uma única chamada `updateManyAndReturn`, com eles os registros são relidos pela primary key dentro de uma transaction (reaproveitando `options.db` quando já é um transaction client), com o `relationsOptions` aplicado na releitura. Como o `updateManyAndReturn` só existe em PostgreSQL, CockroachDB e SQLite, eles rejeitam com `NOT_SUPPORTED` em MySQL e SQL Server antes de tocar no banco
+- **`getEntityFields()`.** Descreve o model a partir do data model de runtime do Prisma Client (`_runtimeDataModel`) para o `vsrepo` validar os nomes de campos dos métodos dinâmicos quando os resolve: escalares e enums em `scalarFields` e toda relation com sua cardinalidade e, de forma lazy, os campos escalares do model relacionado. A cardinalidade é o `mode` da relation na config `relations` do construtor (`oto`/`mto` são to-one, `otm`/`mtm` são to-many), depois o `isList` do data model de runtime (que o gerador `prisma-client` remove), e fica de fora quando nenhum dos dois existe, então só a checagem de cardinalidade é pulada para essa relation. Se o client não expõe o data model de runtime, usa como fallback o `delegate.fields` e deixa `relations` de fora, então o que depende delas não é validado
+
+### Alterado
+
+- **Peer dependency `vsrepo` elevada pra `^3.0.0-dev.11`**
+
+---
+
 ## [2.0.0-dev.8] - 2026-12-14
 
 ### Changed

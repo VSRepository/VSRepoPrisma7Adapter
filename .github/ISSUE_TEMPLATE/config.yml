@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+    - name: Report a security vulnerability / Reportar uma vulnerabilidade
+      url: https://github.com/VSRepository/VSRepoPrisma7Adapter/blob/main/SECURITY.md
+      about: Please do not open a public issue for vulnerabilities. Report them privately. / Não abra uma issue pública para vulnerabilidades.
+    - name: Issue in the VSRepository core / Problema no core do VSRepository
+      url: https://github.com/VSRepository/VSRepository/issues/new/choose
+      about: Problems in the repository class, decorators, dynamic methods or query builders belong to the core. / Problemas na classe do repository, decorators, métodos dinâmicos ou query builders pertencem ao core.
+    - name: Documentation / Documentação
+      url: https://github.com/VSRepository/VSRepoPrisma7Adapter#readme
+      about: The adapter's README, in English and Portuguese. / O README do adapter, em inglês e português.

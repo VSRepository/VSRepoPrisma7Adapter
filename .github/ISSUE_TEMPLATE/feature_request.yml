@@ -1,0 +1,67 @@
+name: Feature request / Pedir uma feature
+description: Suggest a new functionality or an improvement. / Sugira uma nova funcionalidade ou melhoria.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+    - type: markdown
+      attributes:
+          value: |
+              Thanks for the suggestion! English or Portuguese, whichever you prefer. / Obrigado pela sugestão! Pode escrever em português ou inglês.
+
+              This repository is the **Prisma 7 adapter**. Functionality that is the same for every ORM (the repository class, decorators, dynamic methods, query builders) belongs to the [core](https://github.com/VSRepository/VSRepository/issues/new/choose). See [Scope: this adapter vs. the core](https://github.com/VSRepository/VSRepoPrisma7Adapter/blob/main/CONTRIBUTING.md#scope-this-adapter-vs-the-core).
+    - type: dropdown
+      id: area
+      attributes:
+          label: Where would it live?
+          options:
+              - Adapter (@vsrepo/prisma7-adapter)
+              - Core (vsrepo)
+              - Documentation
+              - Not sure
+      validations:
+          required: true
+    - type: textarea
+      id: problem
+      attributes:
+          label: Problem or use case
+          description: What are you trying to do, and what gets in the way today?
+      validations:
+          required: true
+    - type: textarea
+      id: solution
+      attributes:
+          label: Proposed solution
+          description: How would you like it to work? An API sketch is welcome.
+          render: typescript
+      validations:
+          required: true
+    - type: dropdown
+      id: providers
+      attributes:
+          label: Providers it should work on
+          description: Some Prisma features only exist on some databases (for instance, `updateManyAndReturn`).
+          multiple: true
+          options:
+              - PostgreSQL
+              - MySQL / MariaDB
+              - SQLite
+              - SQL Server
+              - CockroachDB
+              - Not provider-specific / Not sure
+    - type: textarea
+      id: alternatives
+      attributes:
+          label: Alternatives considered
+          description: Workarounds you use today, or other designs you thought about.
+    - type: textarea
+      id: context
+      attributes:
+          label: Additional context
+    - type: checkboxes
+      id: checks
+      attributes:
+          label: Checklist
+          options:
+              - label: I searched the existing issues and this one is not requested yet.
+                required: true
+              - label: I would be willing to open a pull request for it.
