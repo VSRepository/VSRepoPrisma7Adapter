@@ -13,7 +13,7 @@
 
 🇧🇷 [Ler em português](./README.pt-BR.md)
 
-> 🚧 **In development.** This is the `v2` of `@vsrepo/prisma7-adapter`, targeting [VSRepository v3](https://github.com/VSRepository/VSRepository). It's a development version, not a stable release yet, so its API may still change. For VSRepository v2, use the 1.x line (latest: `1.3.2`). It's currently the only officially supported adapter — adapters for other ORMs are planned but not published yet (see [Adapter status](https://github.com/VSRepository/VSRepository#adapter-status) in the VSRepository README).
+> 🚧 **In development.** This is the `v2` of `@vsrepo/prisma7-adapter`, targeting [VSRepository v3](https://github.com/VSRepository/VSRepository). It's a development version, not a stable release yet, so its API may still change. For VSRepository v2, use the 1.x line (latest: `1.3.2`). It's one of the officially supported adapters, alongside [`@vsrepo/mikro-orm-adapter`](https://github.com/VSRepository/VSRepoMikroOrmAdapter) (MikroORM) — adapters for other ORMs are planned but not published yet (see [Adapter status](https://github.com/VSRepository/VSRepository#adapter-status) in the VSRepository README).
 
 `VSRepoAdapter` implementation for [VSRepository v3](https://github.com/VSRepository/VSRepository) backed by [Prisma 7](https://www.prisma.io/). It translates every `VSRepository` operation into Prisma Client calls, resolving `VSRepoWhere`, `Ordering`, `select`/`relations` through dedicated parsers, and — when a `relations` config is provided — resolving relation fields on `create`/`update`/`upsert`/`save`.
 
@@ -48,6 +48,8 @@
     - [Starting a transaction without an adapter instance (`execInTransaction`)](#starting-a-transaction-without-an-adapter-instance-execintransaction)
 - [Logging](#logging)
 - [Requirements](#requirements)
+- [Contributing](#contributing)
+- [Security](#security)
 
 ---
 
@@ -508,3 +510,11 @@ The adapter uses `VSLogger` (from `vsrepo`) internally: each operation logs a `D
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - A PostgreSQL, CockroachDB, MySQL, SQLite or SQL Server database (all covered by the integration tests)
+
+## Contributing
+
+Contributions are welcome — bug reports, features and documentation alike. See [CONTRIBUTING.md](./CONTRIBUTING.md) for the scope rules (this repository vs. the [VSRepository core](https://github.com/VSRepository/VSRepository)), how to set up the project and how to open a pull request.
+
+## Security
+
+Please don't open a public issue for a vulnerability. See [SECURITY.md](./SECURITY.md) for how to report it privately.

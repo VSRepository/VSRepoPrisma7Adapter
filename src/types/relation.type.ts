@@ -11,7 +11,7 @@ export type RelationMode = "oto" | "mto" | "otm" | "mtm";
 
 /**
  * How a to-one relation (`oto`/`mto`) is written on update when the related
- * object has its `pk`. Pick it through `Relation.onUpdate`.
+ * object has its `pk`.
  *
  * - `"connect"` (default) — only connects the record. It never creates nor
  *   overwrites the related record, so re-sending the one that is already
@@ -29,8 +29,7 @@ export type RelationMode = "oto" | "mto" | "otm" | "mtm";
 export type ToOneStrategy = "connect" | "connectOrCreate" | "upsert";
 
 /**
- * How a to-many relation (`otm`/`mtm`) is written on update. Pick it through
- * `Relation.onUpdate`.
+ * How a to-many relation (`otm`/`mtm`) is written on update.
  *
  * - `"add"` (default) — only creates/connects/upserts the items you send.
  *   Whatever else is already related is left untouched.
@@ -42,8 +41,7 @@ export type ToOneStrategy = "connect" | "connectOrCreate" | "upsert";
 export type ToManyStrategy = "add" | "set";
 
 /**
- * What sending `null` to a to-one relation does on update. Pick it through
- * `Relation.onDisconnect`.
+ * What sending `null` to a to-one relation does on update.
  *
  * - `"disconnect"` (default) — detaches the related record and keeps it.
  *   Needs the relation (its FK) to be optional.
