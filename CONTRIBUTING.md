@@ -6,10 +6,10 @@ Contributions are very welcome — bug reports, features and documentation. This
 
 ## Scope: this adapter vs. the core
 
-| Your change belongs in…                                                       | When                                                                                                                                                                                         |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **this repository (`@vsrepo/prisma7-adapter`)**                               | Anything Prisma-specific: translating a `VSRepoWhere`, `Ordering` or `select`/`relations` into Prisma arguments, resolving relations on writes, mapping Prisma errors, provider limitations. |
-| **[core (`vsrepo`)](https://github.com/VSRepository/VSRepository)**           | The repository class, the `@DynamicMethod`/`@QueryMethod` decorators, the name-parsing engine, the query builders, soft-delete, logging, and the `VSRepoAdapter` contract itself.            |
+| Your change belongs in…                                             | When                                                                                                                                                                                         |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **this repository (`@vsrepo/prisma7-adapter`)**                     | Anything Prisma-specific: translating a `VSRepoWhere`, `Ordering` or `select`/`relations` into Prisma arguments, resolving relations on writes, mapping Prisma errors, provider limitations. |
+| **[core (`vsrepo`)](https://github.com/VSRepository/VSRepository)** | The repository class, the `@DynamicMethod`/`@QueryMethod` decorators, the name-parsing engine, the query builders, soft-delete, logging, and the `VSRepoAdapter` contract itself.            |
 
 If a behavior is the same for every ORM, it most likely belongs to the core. When in doubt, open an issue here and we'll sort it out.
 

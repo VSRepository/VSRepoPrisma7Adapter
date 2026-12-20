@@ -6,10 +6,10 @@ Contribuições são muito bem-vindas — bug reports, features e documentação
 
 ## Escopo: este adapter vs. o core
 
-| Sua mudança pertence a…                                                          | Quando                                                                                                                                                                                                       |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **este repositório (`@vsrepo/prisma7-adapter`)**                                 | Qualquer coisa específica do Prisma: traduzir `VSRepoWhere`, `Ordering` ou `select`/`relations` para argumentos do Prisma, resolver relations nas escritas, mapear erros do Prisma, limitações por provider. |
-| **[core (`vsrepo`)](https://github.com/VSRepository/VSRepository)**              | A classe do repository, os decorators `@DynamicMethod`/`@QueryMethod`, o motor de parsing de nomes, os query builders, soft-delete, logging e o próprio contrato `VSRepoAdapter`.                            |
+| Sua mudança pertence a…                                             | Quando                                                                                                                                                                                                       |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **este repositório (`@vsrepo/prisma7-adapter`)**                    | Qualquer coisa específica do Prisma: traduzir `VSRepoWhere`, `Ordering` ou `select`/`relations` para argumentos do Prisma, resolver relations nas escritas, mapear erros do Prisma, limitações por provider. |
+| **[core (`vsrepo`)](https://github.com/VSRepository/VSRepository)** | A classe do repository, os decorators `@DynamicMethod`/`@QueryMethod`, o motor de parsing de nomes, os query builders, soft-delete, logging e o próprio contrato `VSRepoAdapter`.                            |
 
 Se um comportamento é igual para qualquer ORM, ele provavelmente pertence ao core. Na dúvida, abra uma issue aqui e a gente resolve.
 
