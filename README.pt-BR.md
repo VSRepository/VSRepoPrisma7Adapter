@@ -530,7 +530,7 @@ O adapter usa o `VSLogger` (de `vsrepo`) internamente: cada operação loga uma 
 
 ## Requisitos
 
-- `vsrepo` ^3.0.0-dev.11
+- `vsrepo` ^3.0.0-dev.13
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - Um banco PostgreSQL, CockroachDB, MySQL, SQLite ou SQL Server (todos cobertos pelos testes de integração)
