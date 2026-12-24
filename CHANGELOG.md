@@ -6,6 +6,40 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [2.0.0-dev.10] - 2026-12-24
+
+### Added
+
+- **Soft delete in loaded relations.** Implements `getEntityReference()`, now required by the `vsrepo` contract, and reports the `entityReference` of each relation in `getEntityFields()`, so the `see` of `relationsConfig` and `relationsOptions` works. The entity is identified by the name of the model in the Prisma schema
+- **Contexts.** `contextName` option in the adapter config, returned by `getContextName()` and used by the repository when it doesn't have its own, and optional second argument in `setGlobalConfig(config, contextName?)`, with one global config per context
+
+### Changed
+
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.13`**
+
+### Documentation
+
+- Documented what happens to the hidden records when a record loaded with `see` is saved: `onUpdate: "set"` and `onDisconnect: "delete"` can permanently delete them
+
+---
+
+## [2.0.0-dev.10] - 2026-12-24 (Português)
+
+### Adicionado
+
+- **Soft delete nas relations carregadas.** Implementa o `getEntityReference()`, agora obrigatório no contrato do `vsrepo`, e informa o `entityReference` de cada relation no `getEntityFields()`, para que o `see` do `relationsConfig` e do `relationsOptions` funcione. A entidade é identificada pelo nome do model no schema do Prisma
+- **Contextos.** Option `contextName` na config do adapter, retornada pelo `getContextName()` e usada pelo repository quando ele não tem um próprio, e segundo argumento opcional no `setGlobalConfig(config, contextName?)`, com uma config global por contexto
+
+### Alterado
+
+- **Peer dependency `vsrepo` elevada para `^3.0.0-dev.13`**
+
+### Documentação
+
+- Documentado o que acontece com os registros escondidos quando um registro carregado com `see` é salvo: `onUpdate: "set"` e `onDisconnect: "delete"` podem apagá-los permanentemente
+
+---
+
 ## [2.0.0-dev.9] - 2026-12-20
 
 ### Added

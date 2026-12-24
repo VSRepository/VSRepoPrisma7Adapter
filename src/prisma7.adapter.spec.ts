@@ -165,6 +165,35 @@ describe("VSRepoPrisma7Adapter", () => {
         });
     });
 
+    describe("contextName", () => {
+        const levelOf = (config: Record<string, unknown> = {}): VSLogLevel =>
+            (setup({ logLevel: undefined, ...config }).adapter as any).logger.getLogLevel();
+
+        afterEach(() => {
+            VSRepoPrisma7Adapter.setGlobalConfig({});
+            VSRepoPrisma7Adapter.setGlobalConfig({}, "analytics");
+        });
+
+        it("should be returned by getContextName", () => {
+            expect(setup().adapter.getContextName()).toBeUndefined();
+            expect(setup({ contextName: "analytics" }).adapter.getContextName()).toBe("analytics");
+        });
+
+        it("should keep the global config of each context apart", () => {
+            VSRepoPrisma7Adapter.setGlobalConfig({ logLevel: VSLogLevel.ERROR });
+            VSRepoPrisma7Adapter.setGlobalConfig({ logLevel: VSLogLevel.NONE }, "analytics");
+
+            expect(levelOf()).toBe(VSLogLevel.ERROR);
+            expect(levelOf({ contextName: "analytics" })).toBe(VSLogLevel.NONE);
+        });
+
+        it("should not inherit from the default context", () => {
+            VSRepoPrisma7Adapter.setGlobalConfig({ logLevel: VSLogLevel.ERROR });
+
+            expect(levelOf({ contextName: "other" })).toBe(VSLogLevel.WARN);
+        });
+    });
+
     describe("simple accessors", () => {
         it("should return the configured pk name", () => {
             const { adapter } = setup({ pkName: "email" });

@@ -27,16 +27,20 @@ function readRuntimeDataModel(prisma: unknown): RuntimeDataModel | undefined {
     return typeof models === "object" && models !== null ? (dataModel as RuntimeDataModel) : undefined;
 }
 
-/** The delegate is `prisma.user` while the model is `User`: `$name` has the latter, and a case-insensitive match covers its absence. */
-function findModel(dataModel: RuntimeDataModel, delegate: { $name?: unknown }, modelName: string) {
+/**
+ * Name of the model in the Prisma schema, which is how the relations refer to it. The delegate is `prisma.user` while
+ * the model is `User`: `$name` has the latter, and a case-insensitive match covers its absence.
+ */
+export function resolvePrismaModelName(prisma: unknown, modelName: string): string {
+    const delegate = (prisma as Record<string, { $name?: unknown }>)[modelName]!;
     const name = typeof delegate.$name === "string" ? delegate.$name : modelName;
-    const direct = dataModel.models[name];
+    const models = readRuntimeDataModel(prisma)?.models;
 
-    if (direct) return direct;
+    if (!models || models[name]) return name;
 
     const lower = name.toLowerCase();
 
-    return Object.entries(dataModel.models).find(([key]) => key.toLowerCase() === lower)?.[1];
+    return Object.keys(models).find(key => key.toLowerCase() === lower) ?? name;
 }
 
 /** The part of the constructor's `relations` config (`AdapterRelations`) that tells the cardinality. */
@@ -66,7 +70,8 @@ const scalarFieldsOf = (model: RuntimeModel) =>
  * - `relations`: every relation, each with the scalar fields of the related model, resolved lazily, and its
  *   cardinality, which comes from, in this order: the `mode` of the relation in the `relations` config of the adapter
  *   (`oto`/`mto` are to-one, `otm`/`mtm` are to-many), then `isList` of the runtime data model. When neither is there,
- *   `kind` is left out, which makes the validation skip only the cardinality checks.
+ *   `kind` is left out, which makes the validation skip only the cardinality checks. The `entityReference` is the name
+ *   of the related model, the same that `resolvePrismaModelName` returns for it.
  *
  * If the runtime data model isn't available, it falls back to `delegate.fields` (public, scalars only) and leaves
  * `relations` out, which makes the validation skip what depends on the relations.
@@ -76,9 +81,9 @@ export function describePrismaEntityFields(
     modelName: string,
     configuredRelations?: ConfiguredRelations,
 ): VSRepoEntityFields {
-    const delegate = (prisma as Record<string, { fields: object; $name?: unknown }>)[modelName]!;
+    const delegate = (prisma as Record<string, { fields: object }>)[modelName]!;
     const dataModel = readRuntimeDataModel(prisma);
-    const model = dataModel && findModel(dataModel, delegate, modelName);
+    const model = dataModel?.models[resolvePrismaModelName(prisma, modelName)];
 
     if (!dataModel || !model) return { scalarFields: Object.keys(delegate.fields) };
 
@@ -95,7 +100,10 @@ export function describePrismaEntityFields(
 
         if (kind) relation.kind = kind;
 
-        if (target) relation.scalarFields = () => scalarFieldsOf(target);
+        if (target) {
+            relation.entityReference = field.type;
+            relation.scalarFields = () => scalarFieldsOf(target);
+        }
 
         relations[field.name] = relation;
     }

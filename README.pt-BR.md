@@ -38,6 +38,7 @@ Implementação de `VSRepoAdapter` para o [VSRepository v3](https://github.com/V
         - [Como cada método de escrita resolve relations](#como-cada-método-de-escrita-resolve-relations)
     - [`relations` nas options (leitura)](#relations-nas-options-leitura)
     - [`relationsOptions` nas options (leitura)](#relationsoptions-nas-options-leitura)
+    - [Soft delete nas relations carregadas](#soft-delete-nas-relations-carregadas)
 - [Métodos atômicos e de agregação](#métodos-atômicos-e-de-agregação)
 - [`createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` não suportam nested writes](#createmanycreatemanyreturningupdatemanyupdatemanyreturning-não-suportam-nested-writes)
 - [Validação dos métodos dinâmicos](#validação-dos-métodos-dinâmicos)
@@ -99,6 +100,7 @@ new Prisma7Adapter(prisma, {
     provider: "postgresql", // opcional — detectado a partir do Prisma Client quando omitido
     logLevel: VSLogLevel.WARN, // opcional — default: VSLogLevel.WARN
     allowOmitPk: false, // opcional — default: false. Leia "`allowOmitPk`" antes de ativar
+    contextName: "analytics", // opcional — default: o contexto padrão. Para aplicações com mais de um banco
 });
 ```
 
@@ -109,7 +111,9 @@ Na construção, o adapter confere o Prisma Client e o model, e resolve o provid
 - um `pkName` que não é um campo escalar do model (`prisma.<modelName>.fields`) lança `FIELD_NOT_FOUND`, e a mensagem lista os campos encontrados. Um delegate sem a metadata `fields` (ou seja, que não é um client gerado do Prisma 7) lança `MODEL_NOT_FOUND`;
 - o provider vem do `provider`, quando informado; senão é detectado a partir do client gerado (`_engineConfig.activeProvider`, com fallback pro `provider` do driver adapter). Se não for detectável, a construção lança `NOT_SUPPORTED` — nesse caso, informe o `provider` explicitamente (um de `postgresql`, `cockroachdb`, `mysql`, `sqlite`, `sqlserver`).
 
-Os outros campos (`relations`, `logLevel`, `allowOmitPk`) são checados só pelo TypeScript, não em runtime.
+Os outros campos (`relations`, `logLevel`, `allowOmitPk`, `contextName`) são checados só pelo TypeScript, não em runtime.
+
+O `contextName` define qual [config global](#config-global) é usada e é o `contextName` padrão do repository (veja [Contextos](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.pt-BR.md#contextos)). Um model é identificado pelo nome dele no schema do Prisma (`User`, para `prisma.user`), então dois bancos que têm um model com o mesmo nome precisam de contextos diferentes.
 
 ## Config global
 
@@ -125,6 +129,7 @@ Prisma7Adapter.setGlobalConfig({ logLevel: VSLogLevel.WARN });
 - Só afeta adapters criados **depois** da chamada, então chame antes de instanciar seus repositories.
 - Cada chamada **substitui** a config global anterior — não faz merge com ela.
 - Um valor definido na config do próprio adapter sempre vence o global.
+- O segundo argumento, opcional, é o nome de um contexto: `setGlobalConfig(config, "analytics")` só vale para os adapters com `contextName: "analytics"`, que não herdam nada do contexto padrão.
 
 ## Relations
 
@@ -334,6 +339,25 @@ O que vale saber:
 - As options de uma relation que não está sendo carregada são ignoradas: o `relationsOptions` configura uma relation, não a carrega.
 - Funciona com `select` também (os args ficam ao lado do `select` da relation) e em todo método que aceita `select`/`relations`. `createManyReturning`, `updateManyReturning`, `deleteManyReturning` e os métodos atômicos `*ManyReturning` o aplicam na releitura dos registros.
 
+### Soft delete nas relations carregadas
+
+O `see` do `relationsConfig` e do `relationsOptions` (veja [Soft-delete nas relations carregadas](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.pt-BR.md#soft-delete-nas-relations-carregadas)) chega ao adapter como o `where` da relation, então tudo o que foi dito acima vale para ele. Uma relation to-one com soft delete é carregada como `null`, e o pai dela continua voltando.
+
+**Cuidado ao salvar um registro carregado com relations escondidas.** Para o adapter, um registro escondido é igual a um que você tirou do payload. O que acontece com ele depende do [`relations`](#relations-no-construtor-escrita) do construtor:
+
+| Relation no construtor               | Registro escondido quando o registro carregado é salvo           |
+| ------------------------------------ | ---------------------------------------------------------------- |
+| não configurada                      | mantido                                                          |
+| to-many, `onUpdate: "add"` (default) | mantido                                                          |
+| `otm`, `onUpdate: "set"`             | **apagado permanentemente**                                      |
+| `mtm`, `onUpdate: "set"`             | desvinculado                                                     |
+| to-one, `"disconnect"` (default)     | desvinculado, ou a escrita é rejeitada quando a FK é obrigatória |
+| to-one, `onDisconnect: "delete"`     | **apagado permanentemente**                                      |
+
+Para evitar isso, envie só o que mudou (`patch`/`update`), deixe a relation fora do payload ou carregue-a com `see: "all"` antes de editar.
+
+O `see` precisa do data model de runtime do Prisma Client para encontrar o model relacionado. Se o client não o expõe (veja [Validação dos métodos dinâmicos](#validação-dos-métodos-dinâmicos)), usar um `see` diferente de `"all"` em uma relation lança um `VSRepoError` do tipo `RELATIONS`.
+
 ## Métodos atômicos e de agregação
 
 O adapter implementa os 16 métodos abstratos pros quais `increment`/`decrement`/`multiply`/`divide`, suas versões `*Many` e `*ManyReturning` e `sum`/`average`/`min`/`max` do `VSRepository` delegam:
@@ -506,7 +530,7 @@ O adapter usa o `VSLogger` (de `vsrepo`) internamente: cada operação loga uma 
 
 ## Requisitos
 
-- `vsrepo` ^3.0.0-dev.11
+- `vsrepo` ^3.0.0-dev.13
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - Um banco PostgreSQL, CockroachDB, MySQL, SQLite ou SQL Server (todos cobertos pelos testes de integração)

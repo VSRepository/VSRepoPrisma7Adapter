@@ -29,7 +29,7 @@ import { parsePrismaWriteData } from "./parsers/data.parser.js";
 import { mapPrismaError } from "./resolvers/map-prisma-error.resolver.js";
 import { resolveProvider } from "./resolvers/resolve-provider.resolver.js";
 import { validatePrismaClient } from "./validators/validate-prisma-client.validator.js";
-import { describePrismaEntityFields } from "./utils/entity-fields.util.js";
+import { describePrismaEntityFields, resolvePrismaModelName } from "./utils/entity-fields.util.js";
 import { AdapterRelations } from "./types/adapter-relations.type.js";
 import { Prisma7AdapterConfig } from "./types/adapter-config.type.js";
 import { PrismaProvider } from "./types/prisma-provider.type.js";
@@ -61,7 +61,10 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
     private readonly knownKeys: ReadonlySet<string>;
 
-    private static globalConfig: Prisma7GlobalConfig = {};
+    private readonly contextName?: string;
+
+    /** Global configs by context name. The default context has no name (`undefined`). */
+    private static readonly globalConfigs = new Map<string | undefined, Prisma7GlobalConfig>();
 
     declare configType?: Prisma7AdapterConfig<T, K>;
 
@@ -73,15 +76,18 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
         validatePrismaClient(prisma, config.modelName, config.pkName);
 
+        const globalConfig = VSRepoPrisma7Adapter.globalConfigs.get(config.contextName) ?? {};
+
+        this.contextName = config.contextName;
         this.modelName = config.modelName;
         this.pkName = config.pkName;
         this.relations = config.relations;
-        this.provider = resolveProvider(prisma, config.provider ?? VSRepoPrisma7Adapter.globalConfig.provider);
+        this.provider = resolveProvider(prisma, config.provider ?? globalConfig.provider);
         this.logger = new VSLogger(
-            config.logLevel ?? VSRepoPrisma7Adapter.globalConfig.logLevel ?? VSLogLevel.WARN,
+            config.logLevel ?? globalConfig.logLevel ?? VSLogLevel.WARN,
             `<${(this.prisma as any)[this.modelName].$name}>` + this.constructor.name + "Logger",
         );
-        this.allowOmitPk = config.allowOmitPk ?? VSRepoPrisma7Adapter.globalConfig.allowOmitPk;
+        this.allowOmitPk = config.allowOmitPk ?? globalConfig.allowOmitPk;
 
         this.knownKeys = new Set([
             ...Object.keys((this.prisma as any)[this.modelName].fields),
@@ -99,9 +105,12 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
      * Sets defaults (`provider`, `logLevel`, `allowOmitPk`) for every adapter
      * created **after** this call. It replaces the previous global config, and
      * the config passed to each adapter's constructor takes precedence.
+     *
+     * @param contextName Only applies to the adapters with the same `contextName`. Without it, applies to
+     * the ones that don't have a `contextName`.
      */
-    static override setGlobalConfig(globalConfig: Prisma7GlobalConfig): void {
-        this.globalConfig = globalConfig;
+    static override setGlobalConfig(globalConfig: Prisma7GlobalConfig, contextName?: string): void {
+        this.globalConfigs.set(contextName, globalConfig);
     }
 
     /**
@@ -1062,6 +1071,16 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
      */
     override getEntityFields(): VSRepoEntityFields {
         return describePrismaEntityFields(this.prisma, this.modelName, this.relations);
+    }
+
+    /** Returns the name of the model in the Prisma schema (e.g. `"User"`, for the delegate `prisma.user`). */
+    getEntityReference(): string {
+        return resolvePrismaModelName(this.prisma, this.modelName);
+    }
+
+    /** Returns the `contextName` of the config, which the repository uses when it doesn't have one. */
+    override getContextName(): string | undefined {
+        return this.contextName;
     }
 
     /**
