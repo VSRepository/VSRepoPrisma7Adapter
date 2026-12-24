@@ -1,5 +1,7 @@
 import "dotenv/config";
-import { AdapterErrorCode, VSLogLevel, VSRepoAdapterError } from "vsrepo";
+import { AdapterErrorCode, EnableSoftDelete, VSLogLevel, VSRepoAdapterError, VSRepository } from "vsrepo";
+import type { MethodOptions, SeeMode, VSRepoRelationsConfig } from "vsrepo";
+import "reflect-metadata";
 import { VSRepoPrisma7Adapter } from "../../src/prisma7.adapter.js";
 import { PrismaProvider } from "../../src/types/prisma-provider.type.js";
 import type { AdapterRelations, ToOneStrategy } from "../../src/index.js";
@@ -50,6 +52,7 @@ interface AddressRow {
     city: string;
     country: string;
     userId: number;
+    deletedAt?: Date | null;
     user?: UserRow;
 }
 
@@ -60,6 +63,7 @@ interface PostRow {
     published: boolean;
     price: any;
     authorId: number;
+    deletedAt?: Date | null;
     author?: UserRow;
     tags?: TagRow[];
 }
@@ -98,6 +102,26 @@ const postRelations: AdapterRelations<PostRow> = {
     author: { mode: "mto", pk: "id", fkHere: "authorId" },
     tags: { mode: "mtm", pk: "id", onUpdate: "set" },
 };
+
+class UserRepository extends VSRepository<UserRow, number> {
+    constructor(adapter: VSRepoPrisma7Adapter<UserRow>, relationsConfig?: VSRepoRelationsConfig<UserRow>) {
+        super({ adapter, relationsConfig });
+    }
+}
+
+@EnableSoftDelete("deletedAt")
+class PostRepository extends VSRepository<PostRow, number> {
+    constructor(adapter: VSRepoPrisma7Adapter<PostRow>, relationsConfig?: VSRepoRelationsConfig<PostRow>) {
+        super({ adapter, relationsConfig });
+    }
+}
+
+@EnableSoftDelete("deletedAt")
+class AddressRepository extends VSRepository<AddressRow, number> {
+    constructor(adapter: VSRepoPrisma7Adapter<AddressRow>) {
+        super({ adapter });
+    }
+}
 
 /** Deterministic text ordering (`null` sorts as the text "null", after any name). */
 const compareText = (a: unknown, b: unknown): number => String(a).localeCompare(String(b));
@@ -620,6 +644,226 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                     ).rejects.toMatchObject({ code: AdapterErrorCode.NOT_SUPPORTED });
                 });
             }
+        });
+
+        describe("soft delete in loaded relations", () => {
+            /** `writeRelations` is the `relations` of the constructor of the `user` adapter. */
+            const createRepositories = (
+                config: {
+                    user?: VSRepoRelationsConfig<UserRow>;
+                    post?: VSRepoRelationsConfig<PostRow>;
+                } = {},
+                writeRelations?: AdapterRelations<UserRow>,
+            ) => {
+                const adapterConfig = { pkName: "id", logLevel: VSLogLevel.NONE } as const;
+
+                // Only has to be registered, so `address` can be filtered
+                new AddressRepository(
+                    new VSRepoPrisma7Adapter<AddressRow>(prisma, { ...adapterConfig, modelName: "address" }),
+                );
+
+                return {
+                    userRepository: new UserRepository(
+                        new VSRepoPrisma7Adapter<UserRow>(prisma, {
+                            ...adapterConfig,
+                            modelName: "user",
+                            relations: writeRelations,
+                        }),
+                        config.user,
+                    ),
+                    postRepository: new PostRepository(
+                        new VSRepoPrisma7Adapter<PostRow>(prisma, { ...adapterConfig, modelName: "post" }),
+                        config.post,
+                    ),
+                };
+            };
+
+            const active = { posts: { see: "active" }, address: { see: "active" } } as const;
+
+            const loadPosts = (see: SeeMode): MethodOptions<UserRow> => ({
+                relations: { posts: true },
+                relationsOptions: { posts: { see } },
+            });
+
+            const titlesOf = (user: UserRow | null) => user!.posts!.map(p => p.title).sort(compareText);
+
+            /** Titles of every stored post, without any filter. */
+            const storedTitles = async () =>
+                (await prisma.post.findMany()).map((p: PostRow) => p.title).sort(compareText);
+
+            // Ana has "Alpha" and "beta" (soft-deleted) and a soft-deleted address; Bob has "Gamma" and an active address
+            beforeEach(async () => {
+                const address = { street: "Rua A", country: "BR" };
+                const deletedAt = new Date();
+                const ana = await seedUser({
+                    name: "Ana",
+                    address: { create: { ...address, city: "Aracaju", deletedAt } },
+                });
+                const bob = await seedUser({ name: "Bob", address: { create: { ...address, city: "Recife" } } });
+
+                await seedPost(ana.id, { title: "Alpha" });
+                await seedPost(ana.id, { title: "beta", deletedAt });
+                await seedPost(bob.id, { title: "Gamma" });
+            });
+
+            it("should load every related record by default", async () => {
+                const { userRepository } = createRepositories();
+
+                const ana = await userRepository.findOne(
+                    { name: "Ana" },
+                    { relations: { posts: true, address: true } },
+                );
+
+                expect(titlesOf(ana)).toEqual(["Alpha", "beta"]);
+                expect(ana!.address!.city).toBe("Aracaju");
+            });
+
+            it("should apply relationsConfig without touching the parents", async () => {
+                const { userRepository } = createRepositories({ user: active });
+
+                const result = await userRepository.find(
+                    {},
+                    { relations: { posts: true, address: true }, order: { name: "asc" } },
+                );
+
+                expect(result.map(u => [u.name, titlesOf(u), u.address?.city ?? null])).toEqual([
+                    ["Ana", ["Alpha"], null],
+                    ["Bob", ["Gamma"], "Recife"],
+                ]);
+            });
+
+            it("should let the call override relationsConfig", async () => {
+                const { userRepository } = createRepositories({ user: active });
+                const titles = async (see: SeeMode) =>
+                    titlesOf(await userRepository.findOne({ name: "Ana" }, loadPosts(see)));
+
+                expect(await titles("active")).toEqual(["Alpha"]);
+                expect(await titles("removed")).toEqual(["beta"]);
+                expect(await titles("all")).toEqual(["Alpha", "beta"]);
+            });
+
+            it("should apply to the relations loaded through select", async () => {
+                const { userRepository } = createRepositories({ user: active });
+
+                const ana = await userRepository.findOne(
+                    { name: "Ana" },
+                    { select: { name: true, posts: { title: true }, address: { city: true } } },
+                );
+
+                expect(ana).toEqual({ name: "Ana", posts: [{ title: "Alpha" }], address: null });
+            });
+
+            it("should be combined with the where, order and pagination of the relation", async () => {
+                const { userRepository } = createRepositories({ user: active });
+                const ana = await userRepository.findOne({ name: "Ana" });
+
+                for (const title of ["a1", "a2"]) await seedPost(ana!.id, { title, content: "extra" });
+                await seedPost(ana!.id, { title: "a3", content: "extra", deletedAt: new Date() });
+
+                const result = await userRepository.findOne(
+                    { name: "Ana" },
+                    {
+                        relations: { posts: true },
+                        // "a3" would be the first one if it wasn't soft-deleted
+                        relationsOptions: {
+                            posts: { where: { content: "extra" }, order: { title: "desc" }, pagination: { limit: 1 } },
+                        },
+                    },
+                );
+
+                expect(titlesOf(result)).toEqual(["a2"]);
+            });
+
+            it("should apply the relationsConfig of the related repository to a nested relation", async () => {
+                const { postRepository } = createRepositories({ user: active });
+
+                const alpha = await postRepository.findOne(
+                    { title: "Alpha" },
+                    { relations: { author: { posts: true } } },
+                );
+
+                expect(alpha!.author!.name).toBe("Ana");
+                expect(titlesOf(alpha!.author!)).toEqual(["Alpha"]);
+            });
+
+            it("should load the hidden records in merge() unless applyOnMerge is on", async () => {
+                const merge = async (applyOnMerge?: boolean) => {
+                    const { userRepository } = createRepositories({
+                        user: { posts: { see: "active", applyOnMerge } },
+                    });
+
+                    return titlesOf(
+                        await userRepository.merge({ name: "Ana" }, { name: "x" }, { relations: { posts: true } }),
+                    );
+                };
+
+                expect(await merge()).toEqual(["Alpha", "beta"]);
+                expect(await merge(true)).toEqual(["Alpha"]);
+            });
+
+            describe("saving a record loaded with hidden relations", () => {
+                /** Loads Ana with only the active records of `relation`, changes her name and saves her. */
+                const loadAndSave = async (
+                    relation: "posts" | "address",
+                    writeRelations?: AdapterRelations<UserRow>,
+                ) => {
+                    const { userRepository } = createRepositories({ user: active }, writeRelations);
+                    const ana = await userRepository.findOne({ name: "Ana" }, { relations: { [relation]: true } });
+
+                    await userRepository.save({ ...ana!, name: "Ana Maria" });
+                };
+
+                const storedAna = () =>
+                    prisma.user.findFirst({ where: { name: { startsWith: "Ana" } }, include: { address: true } });
+
+                it("should keep the hidden records of a relation that isn't configured for writes", async () => {
+                    await loadAndSave("address");
+
+                    expect(await storedAna()).toMatchObject({ name: "Ana Maria", address: { city: "Aracaju" } });
+                });
+
+                it("should keep the hidden records of a to-many relation with the default onUpdate", async () => {
+                    await loadAndSave("posts", { posts: { mode: "otm", pk: "id", fkThere: "authorId" } });
+
+                    expect((await storedAna()).name).toBe("Ana Maria");
+                    expect(await storedTitles()).toEqual(["Alpha", "beta", "Gamma"]);
+                });
+
+                it("should delete the hidden records of a to-many relation with onUpdate 'set'", async () => {
+                    await loadAndSave("posts", {
+                        posts: { mode: "otm", pk: "id", fkThere: "authorId", onUpdate: "set" },
+                    });
+
+                    expect(await storedTitles()).toEqual(["Alpha", "Gamma"]);
+                });
+
+                it("should unlink, without deleting, the hidden records of a many-to-many relation with onUpdate 'set'", async () => {
+                    const gamma = await prisma.post.findFirst({ where: { title: "Gamma" } });
+                    const tag = await prisma.tag.create({ data: { name: "t", posts: { connect: { id: gamma.id } } } });
+
+                    // What a `see` that hides the tag leaves in the loaded record
+                    await posts.save({ id: gamma.id, title: "Gamma", authorId: gamma.authorId, tags: [] });
+
+                    const stored = await prisma.tag.findUnique({ where: { id: tag.id }, include: { posts: true } });
+                    expect(stored).toMatchObject({ name: "t", posts: [] });
+                });
+
+                it("should reject the disconnect of a hidden to-one relation whose FK is required", async () => {
+                    await expect(
+                        loadAndSave("address", { address: { mode: "oto", pk: "id", fkThere: "userId" } }),
+                    ).rejects.toBeInstanceOf(VSRepoAdapterError);
+
+                    expect(await storedAna()).toMatchObject({ name: "Ana", address: { city: "Aracaju" } });
+                });
+
+                it("should delete a hidden to-one relation with onDisconnect 'delete'", async () => {
+                    await loadAndSave("address", {
+                        address: { mode: "oto", pk: "id", fkThere: "userId", onDisconnect: "delete" },
+                    });
+
+                    expect(await storedAna()).toMatchObject({ name: "Ana Maria", address: null });
+                });
+            });
         });
 
         describe("where operators", () => {

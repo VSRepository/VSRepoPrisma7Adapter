@@ -38,6 +38,7 @@
         - [How each write method resolves relations](#how-each-write-method-resolves-relations)
     - [`relations` in method options (read)](#relations-in-method-options-read)
     - [`relationsOptions` in method options (read)](#relationsoptions-in-method-options-read)
+    - [Soft delete in loaded relations](#soft-delete-in-loaded-relations)
 - [Atomic and aggregation methods](#atomic-and-aggregation-methods)
 - [`createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` don't support nested writes](#createmanycreatemanyreturningupdatemanyupdatemanyreturning-dont-support-nested-writes)
 - [Validation of dynamic methods](#validation-of-dynamic-methods)
@@ -99,6 +100,7 @@ new Prisma7Adapter(prisma, {
     provider: "postgresql", // optional — detected from the Prisma Client when omitted
     logLevel: VSLogLevel.WARN, // optional — default: VSLogLevel.WARN
     allowOmitPk: false, // optional — default: false. Read "`allowOmitPk`" before turning it on
+    contextName: "analytics", // optional — default: the default context. For applications with more than one database
 });
 ```
 
@@ -109,7 +111,9 @@ At construction, the adapter checks the Prisma Client and the model, and resolve
 - a `pkName` that isn't a scalar field of the model (`prisma.<modelName>.fields`) throws `FIELD_NOT_FOUND`, and the message lists the fields it found. A delegate with no `fields` metadata at all (i.e. not a Prisma 7 generated client) throws `MODEL_NOT_FOUND`;
 - the provider comes from `provider` when set; otherwise it's detected from the generated client (`_engineConfig.activeProvider`, falling back to the driver adapter's `provider`). If it can't be detected, construction throws `NOT_SUPPORTED` — set `provider` explicitly in that case (one of `postgresql`, `cockroachdb`, `mysql`, `sqlite`, `sqlserver`).
 
-The other fields (`relations`, `logLevel`, `allowOmitPk`) are checked by TypeScript only, not at runtime.
+The other fields (`relations`, `logLevel`, `allowOmitPk`, `contextName`) are checked by TypeScript only, not at runtime.
+
+`contextName` selects the [global config](#global-config) and is the default `contextName` of the repository (see [Contexts](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.md#contexts)). A model is identified by its name in the Prisma schema (`User`, for `prisma.user`), so two databases that have a model with the same name need different contexts.
 
 ## Global config
 
@@ -125,6 +129,7 @@ Prisma7Adapter.setGlobalConfig({ logLevel: VSLogLevel.WARN });
 - It only affects adapters created **after** the call, so call it before instantiating your repositories.
 - Each call **replaces** the previous global config — it doesn't merge with it.
 - A value set in an adapter's own config always wins over the global one.
+- The optional second argument is the name of a context: `setGlobalConfig(config, "analytics")` only applies to the adapters with `contextName: "analytics"`, which don't inherit anything from the default context.
 
 ## Relations
 
@@ -333,6 +338,25 @@ Things to know:
 - `pagination` applies **per parent record** (`take: 10` brings up to 10 posts for each user).
 - The options of a relation that isn't being loaded are ignored: `relationsOptions` configures a relation, it doesn't load it.
 - It works with `select` too (the args go next to the relation's `select`), and in every method that accepts `select`/`relations`. `createManyReturning`, `updateManyReturning`, `deleteManyReturning` and the atomic `*ManyReturning` methods apply it when they re-read the records.
+
+### Soft delete in loaded relations
+
+The `see` of `relationsConfig` and `relationsOptions` (see [Soft-delete in loaded relations](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.md#soft-delete-in-loaded-relations)) reaches the adapter as the `where` of the relation, so everything above applies to it. A soft-deleted to-one relation is loaded as `null`, and its parent is still returned.
+
+**Be careful when saving a record loaded with hidden relations.** For the adapter, a hidden record looks the same as one that you removed from the payload. What happens to it depends on the constructor's [`relations`](#relations-in-the-constructor-write):
+
+| Relation in the constructor          | Hidden record when the loaded record is saved              |
+| ------------------------------------ | ---------------------------------------------------------- |
+| not configured                       | kept                                                       |
+| to-many, `onUpdate: "add"` (default) | kept                                                       |
+| `otm`, `onUpdate: "set"`             | **permanently deleted**                                    |
+| `mtm`, `onUpdate: "set"`             | unlinked                                                   |
+| to-one, `"disconnect"` (default)     | unlinked, or the write is rejected when the FK is required |
+| to-one, `onDisconnect: "delete"`     | **permanently deleted**                                    |
+
+To avoid it, send only what changed (`patch`/`update`), leave the relation out of the payload, or load it with `see: "all"` before editing.
+
+`see` needs Prisma Client's runtime data model to find the related model. If the client doesn't expose it (see [Validation of dynamic methods](#validation-of-dynamic-methods)), using a `see` other than `"all"` in a relation throws a `VSRepoError` of type `RELATIONS`.
 
 ## Atomic and aggregation methods
 

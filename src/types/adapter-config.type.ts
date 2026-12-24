@@ -52,4 +52,14 @@ export interface Prisma7AdapterConfig<T = any, K extends Prisma7ClientLike = Pri
      * @default false
      */
     allowOmitPk?: boolean;
+    /**
+     * Name of the context the adapter belongs to, for applications with more than one database. It selects the
+     * global config (`setGlobalConfig(config, contextName)`) and is the default `contextName` of the repository.
+     *
+     * Models are identified by their name, so two databases that have a model with the same name need
+     * different contexts.
+     *
+     * @default undefined (the default context)
+     */
+    contextName?: string;
 }

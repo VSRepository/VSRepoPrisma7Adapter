@@ -1,4 +1,4 @@
-import { DynamicMethod, VSLogLevel, VSRepoError, VSRepository } from "vsrepo";
+import { DynamicMethod, VSLogLevel, VSRepoError, VSRepoErrorType, VSRepository } from "vsrepo";
 import { VSRepoPrisma7Adapter } from "../prisma7.adapter.js";
 import { describePrismaEntityFields } from "./entity-fields.util.js";
 import "reflect-metadata";
@@ -131,6 +131,7 @@ describe("describePrismaEntityFields", () => {
 
         expect(relations!.ghost).toBeDefined();
         expect(relations!.ghost!.scalarFields).toBeUndefined();
+        expect(relations!.ghost!.entityReference).toBeUndefined();
     });
 
     it("should find the model without $name, ignoring case", () => {
@@ -257,6 +258,53 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
         expect(fields.relations).toBeUndefined();
     });
 
+    describe("getEntityReference", () => {
+        const referenceOf = (prisma: any, modelName: string) =>
+            new VSRepoPrisma7Adapter<User>(prisma, {
+                modelName: modelName as never,
+                pkName: "id",
+                provider: "sqlite",
+                logLevel: VSLogLevel.NONE,
+            }).getEntityReference();
+
+        it("should be the name of the model in the schema, not of the delegate", () => {
+            expect(referenceOf(createPrisma(), "user")).toBe("User");
+        });
+
+        it("should find the name without $name, ignoring case", () => {
+            expect(referenceOf(createPrisma({ user: { fields: { id: {} } } }), "user")).toBe("User");
+        });
+
+        it("should match the entityReference of the relations to the model", () => {
+            const prisma = createPrisma();
+            const { relations } = adapter(prisma).getEntityFields();
+
+            expect(relations!.posts!.entityReference).toBe(referenceOf(prisma, "post"));
+            expect(relations!.address!.entityReference).toBe(referenceOf(prisma, "address"));
+        });
+
+        it("should still have a name when the client has no runtime data model", () => {
+            expect(referenceOf(createPrisma({ _runtimeDataModel: undefined }), "user")).toBe("User");
+        });
+
+        it("should reject the see of a relation when the client has no runtime data model", async () => {
+            class SeeRepository extends VSRepository<User & { posts: { id: number }[] }, number> {
+                constructor() {
+                    super({
+                        adapter: adapter(createPrisma({ _runtimeDataModel: undefined })) as never,
+                        logLevel: VSLogLevel.NONE,
+                        registerEntity: false,
+                        relationsConfig: { posts: { see: "active" } },
+                    });
+                }
+            }
+
+            await expect(new SeeRepository().find({}, { relations: { posts: true } })).rejects.toMatchObject({
+                type: VSRepoErrorType.RELATIONS,
+            });
+        });
+    });
+
     describe("dynamic methods validation", () => {
         class ValidRepository extends VSRepository<User, number> {
             constructor(prisma = createPrisma()) {
@@ -375,6 +423,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
                     super({
                         adapter: adapter(createPrisma({ _runtimeDataModel: undefined })),
                         logLevel: VSLogLevel.NONE,
+                        registerEntity: false,
                     });
                 }
 
