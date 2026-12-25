@@ -811,6 +811,38 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 expect(await merge(true)).toEqual(["Alpha"]);
             });
 
+            if (capabilities.returningMany) {
+                it("should return the records of softDeleteManyReturning and restoreManyReturning", async () => {
+                    const { postRepository } = createRepositories();
+                    const where = { title: { in: ["Alpha", "beta"] } };
+                    const titles = (found: PostRow[]) => found.map(p => p.title).sort(compareText);
+
+                    const removed = await postRepository.softDeleteManyReturning(where, { see: "active" });
+                    expect(titles(removed)).toEqual(["Alpha"]);
+                    expect(removed[0]!.deletedAt).toBeInstanceOf(Date);
+
+                    expect(titles(await postRepository.softDeleteManyReturning(where))).toEqual(["Alpha", "beta"]);
+                    expect(await postRepository.count()).toBe(1);
+
+                    const restored = await postRepository.restoreManyReturning(
+                        {},
+                        { see: "removed", relations: { author: true } },
+                    );
+                    expect(titles(restored)).toEqual(["Alpha", "beta"]);
+                    expect(restored.every(p => p.deletedAt === null && p.author?.name === "Ana")).toBe(true);
+                    expect(await postRepository.count()).toBe(3);
+                });
+            } else {
+                it("should reject softDeleteManyReturning with NOT_SUPPORTED without writing anything", async () => {
+                    const { postRepository } = createRepositories();
+
+                    await expect(postRepository.softDeleteManyReturning({})).rejects.toMatchObject({
+                        code: AdapterErrorCode.NOT_SUPPORTED,
+                    });
+                    expect(await postRepository.count()).toBe(2);
+                });
+            }
+
             it("should not replace a filter on the soft-delete field", async () => {
                 const { postRepository } = createRepositories();
                 const old = { deletedAt: { lte: new Date(Date.now() + 60_000) } };
