@@ -377,6 +377,36 @@ describe("parsePrismaWhere", () => {
         });
     });
 
+    describe("logical operators inside relation filters", () => {
+        it("should parse AND, OR and NOT inside the to-many operators", () => {
+            const where: VSRepoWhere<User> = {
+                posts: {
+                    _some: { OR: [{ published: true }, { title: { contains: "a", ignoreCase: true } }] },
+                    _every: { NOT: { title: "draft" } },
+                    _none: { AND: [{ published: false }, { title: "b" }] },
+                },
+            };
+
+            expect(parsePrismaWhere(where)).toEqual({
+                posts: {
+                    some: { OR: [{ published: true }, { title: { contains: "a", mode: "insensitive" } }] },
+                    every: { NOT: { title: "draft" } },
+                    none: { AND: [{ published: false }, { title: "b" }] },
+                },
+            });
+        });
+
+        it("should parse AND, OR and NOT inside the to-one operators", () => {
+            const where: VSRepoWhere<User> = {
+                address: { _with: { OR: [{ city: "Aracaju" }, { state: "SP" }] }, _without: { NOT: { state: "RJ" } } },
+            };
+
+            expect(parsePrismaWhere(where)).toEqual({
+                address: { is: { OR: [{ city: "Aracaju" }, { state: "SP" }] }, isNot: { NOT: { state: "RJ" } } },
+            });
+        });
+    });
+
     describe("unsupported operators", () => {
         it("should throw a VSRepoAdapterError with NOT_SUPPORTED for 'like'", () => {
             const where: VSRepoWhere<User> = { name: { like: "jo%" } };

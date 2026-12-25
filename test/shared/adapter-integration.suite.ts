@@ -1,6 +1,13 @@
 import "dotenv/config";
-import { AdapterErrorCode, EnableSoftDelete, VSLogLevel, VSRepoAdapterError, VSRepository } from "vsrepo";
-import type { MethodOptions, SeeMode, VSRepoRelationsConfig } from "vsrepo";
+import {
+    AdapterErrorCode,
+    DynamicMethod,
+    EnableSoftDelete,
+    VSLogLevel,
+    VSRepoAdapterError,
+    VSRepository,
+} from "vsrepo";
+import type { MethodOptions, SeeMode, VSRepoRelationsConfig, VSRepoWhere } from "vsrepo";
 import "reflect-metadata";
 import { VSRepoPrisma7Adapter } from "../../src/prisma7.adapter.js";
 import { PrismaProvider } from "../../src/types/prisma-provider.type.js";
@@ -111,6 +118,9 @@ class UserRepository extends VSRepository<UserRow, number> {
 
 @EnableSoftDelete("deletedAt")
 class PostRepository extends VSRepository<PostRow, number> {
+    @DynamicMethod()
+    declare findByPriceGreaterThanEqual: (price: any) => Promise<PostRow[]>;
+
     constructor(adapter: VSRepoPrisma7Adapter<PostRow>, relationsConfig?: VSRepoRelationsConfig<PostRow>) {
         super({ adapter, relationsConfig });
     }
@@ -801,6 +811,75 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 expect(await merge(true)).toEqual(["Alpha"]);
             });
 
+            it("should not replace a filter on the soft-delete field", async () => {
+                const { postRepository } = createRepositories();
+                const old = { deletedAt: { lte: new Date(Date.now() + 60_000) } };
+
+                expect(await postRepository.count(old)).toBe(0);
+                expect(await postRepository.count(old, { see: "removed" })).toBe(1);
+                expect(await postRepository.deleteMany(old)).toBe(0);
+                expect(await storedTitles()).toEqual(["Alpha", "beta", "Gamma"]);
+                expect(await postRepository.deleteMany(old, { see: "all" })).toBe(1);
+                expect(await storedTitles()).toEqual(["Alpha", "Gamma"]);
+            });
+
+            it("should write by a unique field together with the soft-delete filter", async () => {
+                const { postRepository } = createRepositories();
+                const { id, authorId } = (await postRepository.findOne({ title: "Alpha" }))!;
+                const { id: removedId } = (await postRepository.findOne({ title: "beta" }, { see: "all" }))!;
+
+                expect((await postRepository.patch(id, { title: "a1" })).title).toBe("a1");
+                expect((await postRepository.upsert({ id }, { title: "new", authorId }, { title: "a2" })).title).toBe(
+                    "a2",
+                );
+                await expect(postRepository.patch(removedId, { title: "b1" })).rejects.toMatchObject({
+                    code: AdapterErrorCode.NOT_FOUND,
+                });
+                expect((await postRepository.remove(id)).title).toBe("a2");
+                expect(await storedTitles()).toEqual(["beta", "Gamma"]);
+            });
+
+            it("should ignore the soft-deleted records in the relation filters", async () => {
+                const { userRepository } = createRepositories({ user: active });
+                const find = async (where: VSRepoWhere<UserRow>, options?: MethodOptions<UserRow>) =>
+                    names(await userRepository.find(where, options));
+                const all = { relationsOptions: { posts: { whereSee: "all" }, address: { whereSee: "all" } } } as const;
+
+                expect(await find({ posts: { _some: { title: "beta" } } })).toEqual([]);
+                expect(await find({ posts: { _some: { title: "beta" } } }, all)).toEqual(["Ana"]);
+                expect(await find({ posts: { _none: { title: "beta" } } })).toEqual(["Ana", "Bob"]);
+                expect(await find({ posts: { _every: { title: "Alpha" } } })).toEqual(["Ana"]);
+                expect(await find({ posts: { _every: { title: "Alpha" } } }, all)).toEqual([]);
+                expect(await find({ address: { _with: {} } })).toEqual(["Bob"]);
+                expect(await find({ address: { _without: {} } })).toEqual(["Ana"]);
+                expect(await find({ address: { _with: { city: "Aracaju" } } }, all)).toEqual(["Ana"]);
+            });
+
+            it("should ignore the soft-deleted records in the relation filters of count and updateMany", async () => {
+                const { userRepository } = createRepositories({ user: active });
+
+                expect(await userRepository.count({ address: { _with: {} } })).toBe(1);
+                expect(
+                    await userRepository.count(
+                        { address: { _with: {} } },
+                        { relationsOptions: { address: { whereSee: "all" } } },
+                    ),
+                ).toBe(2);
+                expect(await userRepository.updateMany({ address: { _without: {} } }, { balance: 99 })).toBe(1);
+                expect((await userRepository.findOne({ name: "Ana" }))!.balance).toBe(99);
+            });
+
+            it("should filter by a relation and load it with different visibilities", async () => {
+                const { userRepository } = createRepositories();
+
+                const ana = await userRepository.findOne(
+                    { posts: { _some: { title: "beta" } } },
+                    { relations: { posts: true }, relationsOptions: { posts: { see: "active", whereSee: "all" } } },
+                );
+
+                expect(titlesOf(ana)).toEqual(["Alpha"]);
+            });
+
             describe("saving a record loaded with hidden relations", () => {
                 /** Loads Ana with only the active records of `relation`, changes her name and saves her. */
                 const loadAndSave = async (
@@ -967,6 +1046,65 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 const found = await users.findMany({ posts: { _some: { title: { startsWith: "Hello" } } } });
 
                 expect(names(found)).toEqual(["Alice"]);
+            });
+
+            it("should apply AND, OR and NOT inside to-many filters", async () => {
+                const alice = (await users.findOne({ name: "Alice" }))!;
+                const bob = (await users.findOne({ name: "Bob" }))!;
+                const carol = (await users.findOne({ name: "Carol" }))!;
+                await seedPost(alice.id, { title: "a1", published: true });
+                await seedPost(alice.id, { title: "a2", published: false, deletedAt: new Date() });
+                await seedPost(bob.id, { title: "b1", published: true });
+                await seedPost(bob.id, { title: "b2", published: false });
+                await seedPost(carol.id, { title: "c1", published: false, deletedAt: new Date() });
+
+                const find = async (where: VSRepoWhere<PostRow>, operator: "_some" | "_every" | "_none") =>
+                    names(await users.findMany({ posts: { [operator]: where } }));
+
+                expect(await find({ OR: [{ title: "a1" }, { title: "c1" }] }, "_some")).toEqual(["Alice", "Carol"]);
+                expect(await find({ OR: [{ title: "a1" }, { title: "c1" }] }, "_none")).toEqual(["Bob", "Dave", null]);
+                expect(await find({ AND: [{ published: false }, { deletedAt: null }] }, "_some")).toEqual(["Bob"]);
+                expect(await find({ NOT: { published: true } }, "_none")).toEqual(["Dave", null]);
+                expect(await find({ NOT: [{ title: "b1" }, { title: "b2" }] }, "_every")).toEqual([
+                    "Alice",
+                    "Carol",
+                    "Dave",
+                    null,
+                ]);
+                // Every post that isn't soft-deleted is published
+                expect(await find({ OR: [{ published: true }, { deletedAt: { not: null } }] }, "_every")).toEqual([
+                    "Alice",
+                    "Carol",
+                    "Dave",
+                    null,
+                ]);
+            });
+
+            it("should apply AND, OR and NOT inside to-one filters, also with nested relations", async () => {
+                const alice = (await users.findOne({ name: "Alice" }))!;
+                const bob = (await users.findOne({ name: "Bob" }))!;
+                const carol = (await users.findOne({ name: "Carol" }))!;
+                await seedPost(alice.id, { title: "a1" });
+                await seedPost(alice.id, { title: "a2" });
+                await seedPost(bob.id, { title: "b1" });
+                await seedPost(carol.id, { title: "c1" });
+
+                const find = async (where: VSRepoWhere<PostRow>) =>
+                    (await posts.findMany(where)).map(p => p.title).sort(compareText);
+
+                expect(await find({ author: { _with: { OR: [{ name: "Alice" }, { name: "Bob" }] } } })).toEqual([
+                    "a1",
+                    "a2",
+                    "b1",
+                ]);
+                expect(await find({ author: { _without: { OR: [{ name: "Alice" }, { name: "Bob" }] } } })).toEqual([
+                    "c1",
+                ]);
+                expect(
+                    await find({
+                        author: { _with: { NOT: { name: "Bob" }, OR: [{ posts: { _some: { title: "a2" } } }] } },
+                    }),
+                ).toEqual(["a1", "a2"]);
             });
 
             it("should reject 'like' nested inside a relation filter", async () => {
@@ -1747,6 +1885,19 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             //     expect(typeof merged!.price.toNumber).toBe("function");
             //     expect(merged!.price.toNumber()).toBe(19.99);
             // });
+
+            it("should filter by a Decimal instance through the repository", async () => {
+                const john = await seedUser();
+                await seedPost(john.id, { title: "cheap", price: "10.50" });
+                const { price } = await seedPost(john.id, { title: "expensive", price: "20.75" });
+                const repository = new PostRepository(posts);
+                const titles = (found: PostRow[]) => found.map(p => p.title);
+
+                expect(typeof price.toNumber).toBe("function");
+                expect(titles(await repository.find({ price }))).toEqual(["expensive"]);
+                expect(titles(await repository.find({ price: { lt: price } as any }))).toEqual(["cheap"]);
+                expect(titles(await repository.findByPriceGreaterThanEqual(price))).toEqual(["expensive"]);
+            });
 
             it("should accept a Decimal-like value as an atomic operand on a Decimal column", async () => {
                 const john = await seedUser();
