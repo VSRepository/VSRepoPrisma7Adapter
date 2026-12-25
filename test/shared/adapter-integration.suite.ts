@@ -967,6 +967,65 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                     expect(await storedAna()).toMatchObject({ name: "Ana", address: { city: "Aracaju" } });
                 });
 
+                describe("keeping the hidden records", () => {
+                    const destructive: AdapterRelations<UserRow> = {
+                        posts: { mode: "otm", pk: "id", fkThere: "authorId", onUpdate: "set" },
+                        address: { mode: "oto", pk: "id", fkThere: "userId", onDisconnect: "delete" },
+                    };
+
+                    /** Ana as a client that only sees the active records sends her back. */
+                    const editedByClient = async (relation: "posts" | "address") => {
+                        const { userRepository } = createRepositories({ user: active }, destructive);
+                        const ana = await userRepository.findOne({ name: "Ana" }, { relations: { [relation]: true } });
+
+                        return { ...(JSON.parse(JSON.stringify(ana)) as UserRow), name: "Ana Maria" };
+                    };
+
+                    it("should keep them in a list merged with the 'to-many' strategy", async () => {
+                        const { userRepository } = createRepositories({ user: active }, destructive);
+                        const { id, name, posts: received } = await editedByClient("posts");
+                        expect(received!.map(p => p.title)).toEqual(["Alpha"]);
+
+                        const merged = await userRepository.combine(
+                            id,
+                            { name, posts: received!.map(p => ({ id: p.id, title: "Alpha 2" })) },
+                            {
+                                relations: { posts: true },
+                                mergeConfig: { fields: { posts: { strategy: "to-many", pk: "id" } } },
+                            },
+                        );
+                        await userRepository.save(merged!);
+
+                        expect((await storedAna()).name).toBe("Ana Maria");
+                        expect(await storedTitles()).toEqual(["Alpha 2", "beta", "Gamma"]);
+                    });
+
+                    it("should keep a to-one relation merged with nullBehavior 'ignore'", async () => {
+                        const { userRepository } = createRepositories({ user: active }, destructive);
+                        const { id, name, address } = await editedByClient("address");
+                        expect(address).toBeNull();
+
+                        const merged = await userRepository.combine(
+                            id,
+                            { name, address },
+                            { relations: { address: true }, mergeConfig: { nullBehavior: "ignore" } },
+                        );
+                        await userRepository.save(merged!);
+
+                        expect(await storedAna()).toMatchObject({ name: "Ana Maria", address: { city: "Aracaju" } });
+                    });
+
+                    it("should only delete the item removed from a list loaded with see 'all'", async () => {
+                        const { userRepository } = createRepositories({ user: active }, destructive);
+                        const ana = (await userRepository.findOne({ name: "Ana" }, loadPosts("all")))!;
+
+                        ana.posts = ana.posts!.filter(p => p.title !== "Alpha");
+                        await userRepository.save(ana);
+
+                        expect(await storedTitles()).toEqual(["beta", "Gamma"]);
+                    });
+                });
+
                 it("should delete a hidden to-one relation with onDisconnect 'delete'", async () => {
                     await loadAndSave("address", {
                         address: { mode: "oto", pk: "id", fkThere: "userId", onDisconnect: "delete" },

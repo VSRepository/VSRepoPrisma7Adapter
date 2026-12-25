@@ -354,7 +354,7 @@ O `see` do `relationsConfig` e do `relationsOptions` (veja [Soft-delete nas rela
 | to-one, `"disconnect"` (default)     | desvinculado, ou a escrita é rejeitada quando a FK é obrigatória |
 | to-one, `onDisconnect: "delete"`     | **apagado permanentemente**                                      |
 
-Para evitar isso, envie só o que mudou (`patch`/`update`), deixe a relation fora do payload ou carregue-a com `see: "all"` antes de editar.
+Para evitar isso, deixe a relation fora do payload quando ela não mudar. Para alterá-la, faça o merge das alterações com `merge()`/`combine()` e a estratégia `to-many`, carregue-a com `see: "all"` antes de editar, ou escreva no repository da relation. Veja os exemplos em [Salvando registros com relations escondidas](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.pt-BR.md#salvando-registros-com-relations-escondidas).
 
 O `see` precisa do data model de runtime do Prisma Client para encontrar o model relacionado. Se o client não o expõe (veja [Validação dos métodos dinâmicos](#validação-dos-métodos-dinâmicos)), usar um `see` diferente de `"all"` em uma relation lança um `VSRepoError` do tipo `RELATIONS`.
 
