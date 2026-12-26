@@ -10,6 +10,7 @@ defineAdapterIntegrationSuite({
         returningMany: false,
         skipDuplicates: true,
         insensitiveMode: false,
+        likeEscape: true,
         isolatedReadsDuringTransaction: true,
         explicitPkInsert: true,
     },

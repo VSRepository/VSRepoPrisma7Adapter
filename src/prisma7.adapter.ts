@@ -19,7 +19,11 @@ import {
     VSRepoWhere,
     WithIgnoreConflicts,
 } from "vsrepo";
-import { RETURNING_MANY_PROVIDERS, SKIP_DUPLICATES_PROVIDERS } from "./constants/provider-capabilities.constant.js";
+import {
+    LIKE_ESCAPE_PROVIDERS,
+    RETURNING_MANY_PROVIDERS,
+    SKIP_DUPLICATES_PROVIDERS,
+} from "./constants/provider-capabilities.constant.js";
 import { parsePrismaWhere } from "./parsers/where.parser.js";
 import { parsePrismaInclude } from "./parsers/include.parser.js";
 import { parsePrismaSelect } from "./parsers/select.parser.js";
@@ -59,6 +63,8 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     /** Whether the primary key may be dropped from a write payload when Prisma can't take it. */
     private readonly allowOmitPk?: boolean;
 
+    private readonly escapeLikeWildcards: boolean;
+
     private readonly knownKeys: ReadonlySet<string>;
 
     private readonly contextName?: string;
@@ -88,6 +94,8 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
             `<${(this.prisma as any)[this.modelName].$name}>` + this.constructor.name + "Logger",
         );
         this.allowOmitPk = config.allowOmitPk ?? globalConfig.allowOmitPk;
+        this.escapeLikeWildcards = config.escapeLikeWildcards ?? globalConfig.escapeLikeWildcards ?? false;
+        this.assertLikeEscapeSupported();
 
         this.knownKeys = new Set([
             ...Object.keys((this.prisma as any)[this.modelName].fields),
@@ -97,12 +105,12 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         this.logger.logInfo(
             `${this.constructor.name} initialized (pkName: '${this.pkName}'${
                 this.relations ? `, relations: [${Object.keys(this.relations).join(", ")}]` : ""
-            }, provider: ${this.provider ? `'${this.provider}'` : "<not detected>"}${this.allowOmitPk ? ", allowOmitPk: true" : ""})`,
+            }, provider: ${this.provider ? `'${this.provider}'` : "<not detected>"}${this.allowOmitPk ? ", allowOmitPk: true" : ""}${this.escapeLikeWildcards ? ", escapeLikeWildcards: true" : ""})`,
         );
     }
 
     /**
-     * Sets defaults (`provider`, `logLevel`, `allowOmitPk`) for every adapter
+     * Sets defaults (`provider`, `logLevel`, `allowOmitPk`, `escapeLikeWildcards`) for every adapter
      * created **after** this call. It replaces the previous global config, and
      * the config passed to each adapter's constructor takes precedence.
      *
@@ -138,10 +146,12 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         if (!options) return {};
 
         const prismaSelect =
-            options.select && parsePrismaSelect(options.select, options.relationsOptions, this.provider);
+            options.select &&
+            parsePrismaSelect(options.select, options.relationsOptions, this.provider, this.escapeLikeWildcards);
         const prismaInclude = prismaSelect
             ? undefined
-            : options.relations && parsePrismaInclude(options.relations, options.relationsOptions, this.provider);
+            : options.relations &&
+              parsePrismaInclude(options.relations, options.relationsOptions, this.provider, this.escapeLikeWildcards);
 
         return {
             select: prismaSelect,
@@ -166,7 +176,20 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
     /** Parses a `where` for this adapter's provider (rejecting what the provider cannot run). */
     private parseWhere(where: VSRepoWhere<T> | undefined): PlainObject | undefined {
-        return parsePrismaWhere(where, this.provider);
+        return parsePrismaWhere(where, this.provider, this.escapeLikeWildcards);
+    }
+
+    /** SQLite only escapes a `LIKE` wildcard with an `ESCAPE` clause, which Prisma doesn't send. */
+    private assertLikeEscapeSupported(): void {
+        if (!this.escapeLikeWildcards || LIKE_ESCAPE_PROVIDERS.has(this.provider)) return;
+
+        throw new VSRepoAdapterError(
+            `The 'escapeLikeWildcards' option is not supported by the '${this.provider}' provider, since it needs an ESCAPE ` +
+                `clause there, which Prisma doesn't send. Remove it, or set it to false in the ` +
+                `config of this adapter if it comes from 'setGlobalConfig'.`,
+            AdapterErrorCode.NOT_SUPPORTED,
+            null,
+        );
     }
 
     /**

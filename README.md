@@ -100,6 +100,7 @@ new Prisma7Adapter(prisma, {
     provider: "postgresql", // optional — detected from the Prisma Client when omitted
     logLevel: VSLogLevel.WARN, // optional — default: VSLogLevel.WARN
     allowOmitPk: false, // optional — default: false. Read "`allowOmitPk`" before turning it on
+    escapeLikeWildcards: false, // optional — default: false. Compares `%` and `_` literally in `contains`, `startsWith` and `endsWith`
     contextName: "analytics", // optional — default: the default context. For applications with more than one database
 });
 ```
@@ -111,13 +112,15 @@ At construction, the adapter checks the Prisma Client and the model, and resolve
 - a `pkName` that isn't a scalar field of the model (`prisma.<modelName>.fields`) throws `FIELD_NOT_FOUND`, and the message lists the fields it found. A delegate with no `fields` metadata at all (i.e. not a Prisma 7 generated client) throws `MODEL_NOT_FOUND`;
 - the provider comes from `provider` when set; otherwise it's detected from the generated client (`_engineConfig.activeProvider`, falling back to the driver adapter's `provider`). If it can't be detected, construction throws `NOT_SUPPORTED` — set `provider` explicitly in that case (one of `postgresql`, `cockroachdb`, `mysql`, `sqlite`, `sqlserver`).
 
+By default, `%` and `_` are `LIKE` wildcards in the value of `contains`, `startsWith` and `endsWith`, because Prisma doesn't escape them: `contains: "100%"` also finds "1000". With `escapeLikeWildcards: true`, they are escaped and compared literally, and so is the escape character itself, `\`. On SQL Server, the escape uses brackets, so `[` is escaped instead of `\`. On SQLite, construction throws `NOT_SUPPORTED` with it on.
+
 The other fields (`relations`, `logLevel`, `allowOmitPk`, `contextName`) are checked by TypeScript only, not at runtime.
 
 `contextName` selects the [global config](#global-config) and is the default `contextName` of the repository (see [Contexts](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.md#contexts)). A model is identified by its name in the Prisma schema (`User`, for `prisma.user`), so two databases that have a model with the same name need different contexts.
 
 ## Global config
 
-`provider`, `logLevel` and `allowOmitPk` can be set once for every adapter, through the static `setGlobalConfig`:
+`provider`, `logLevel`, `allowOmitPk` and `escapeLikeWildcards` can be set once for every adapter, through the static `setGlobalConfig`:
 
 ```typescript
 import { VSLogLevel } from "vsrepo";
@@ -354,7 +357,7 @@ The `see` of `relationsConfig` and `relationsOptions` (see [Soft-delete in loade
 | to-one, `"disconnect"` (default)     | unlinked, or the write is rejected when the FK is required |
 | to-one, `onDisconnect: "delete"`     | **permanently deleted**                                    |
 
-To avoid it, send only what changed (`patch`/`update`), leave the relation out of the payload, or load it with `see: "all"` before editing.
+To avoid it, leave the relation out of the payload when it doesn't change. To change it, merge the changes with `merge()`/`combine()` and the `to-many` strategy, load it with `see: "all"` before editing, or write in the repository of the relation. See the examples in [Saving records with hidden relations](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.md#saving-records-with-hidden-relations).
 
 `see` needs Prisma Client's runtime data model to find the related model. If the client doesn't expose it (see [Validation of dynamic methods](#validation-of-dynamic-methods)), using a `see` other than `"all"` in a relation throws a `VSRepoError` of type `RELATIONS`.
 
@@ -405,11 +408,12 @@ The adapter implements `getEntityFields()`, so `VSRepository` can check, when it
 
 Some features this adapter relies on aren't available on every database provider. The adapter checks every feature below upfront and throws a `VSRepoAdapterError` (code `NOT_SUPPORTED`) before touching the database.
 
-| Feature                                                                                                                                 | Supported providers             | Not supported                                                                                                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ignoreCase` (translated to Prisma's `mode: "insensitive"`; used by `findByXIgnoreCase` dynamic methods)                                | PostgreSQL, CockroachDB         | MySQL, SQLite, SQL Server — MySQL and SQL Server are case-insensitive by default (depending on the collation), so no `mode` is needed there; SQLite is only case-insensitive for ASCII characters |
-| `createManyReturning` / `updateManyReturning` / atomic `*ManyReturning` (built on Prisma's `createManyAndReturn`/`updateManyAndReturn`) | PostgreSQL, CockroachDB, SQLite | MySQL, SQL Server                                                                                                                                                                                 |
-| `ignoreConflicts: true` on `createMany` / `createManyReturning` (Prisma's `skipDuplicates`)                                             | PostgreSQL, MySQL, CockroachDB  | SQL Server, SQLite                                                                                                                                                                                |
+| Feature                                                                                                                                 | Supported providers                        | Not supported                                                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ignoreCase` (translated to Prisma's `mode: "insensitive"`; used by `findByXIgnoreCase` dynamic methods)                                | PostgreSQL, CockroachDB                    | MySQL, SQLite, SQL Server — MySQL and SQL Server are case-insensitive by default (depending on the collation), so no `mode` is needed there; SQLite is only case-insensitive for ASCII characters |
+| `createManyReturning` / `updateManyReturning` / atomic `*ManyReturning` (built on Prisma's `createManyAndReturn`/`updateManyAndReturn`) | PostgreSQL, CockroachDB, SQLite            | MySQL, SQL Server                                                                                                                                                                                 |
+| `ignoreConflicts: true` on `createMany` / `createManyReturning` (Prisma's `skipDuplicates`)                                             | PostgreSQL, MySQL, CockroachDB             | SQL Server, SQLite                                                                                                                                                                                |
+| `escapeLikeWildcards: true` in the config                                                                                               | PostgreSQL, MySQL, CockroachDB, SQL Server | SQLite — it needs an `ESCAPE` clause, which Prisma doesn't send                                                                                                                                   |
 
 The `like` operator isn't supported on any provider — Prisma has no equivalent, so the adapter throws `NOT_SUPPORTED`. Use `contains`, `startsWith` or `endsWith` instead.
 
@@ -530,7 +534,7 @@ The adapter uses `VSLogger` (from `vsrepo`) internally: each operation logs a `D
 
 ## Requirements
 
-- `vsrepo` ^3.0.0-dev.13
+- `vsrepo` ^3.0.0-dev.14
 - `@prisma/client` ^7.10.1
 - Node.js `>=22`
 - A PostgreSQL, CockroachDB, MySQL, SQLite or SQL Server database (all covered by the integration tests)

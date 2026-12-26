@@ -165,6 +165,33 @@ describe("VSRepoPrisma7Adapter", () => {
         });
     });
 
+    describe("escapeLikeWildcards", () => {
+        const isOn = (config: Record<string, unknown> = {}): boolean =>
+            (setup(config).adapter as any).escapeLikeWildcards;
+
+        afterEach(() => VSRepoPrisma7Adapter.setGlobalConfig({}));
+
+        it("should be off by default and use the global config, which the adapter can override", () => {
+            expect(isOn()).toBe(false);
+            expect(isOn({ escapeLikeWildcards: true })).toBe(true);
+
+            VSRepoPrisma7Adapter.setGlobalConfig({ escapeLikeWildcards: true });
+
+            expect(isOn()).toBe(true);
+            expect(isOn({ escapeLikeWildcards: false })).toBe(false);
+        });
+
+        it("should throw NOT_SUPPORTED on SQLite, unless it is off", () => {
+            const provider = "sqlite";
+            VSRepoPrisma7Adapter.setGlobalConfig({ escapeLikeWildcards: true });
+
+            expect(() => setup({ provider })).toThrow(
+                expect.objectContaining({ code: AdapterErrorCode.NOT_SUPPORTED }),
+            );
+            expect(isOn({ provider, escapeLikeWildcards: false })).toBe(false);
+        });
+    });
+
     describe("contextName", () => {
         const levelOf = (config: Record<string, unknown> = {}): VSLogLevel =>
             (setup({ logLevel: undefined, ...config }).adapter as any).logger.getLogLevel();

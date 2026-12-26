@@ -10,14 +10,18 @@ import { parsePrismaWhere } from "./where.parser.js";
  * Only the keys that were provided are returned, so `{}` means there is nothing to configure
  * (the relation can stay a plain `true`).
  */
-export function parsePrismaRelationArgs(options: PlainObject | undefined, provider?: PrismaProvider): PlainObject {
+export function parsePrismaRelationArgs(
+    options: PlainObject | undefined,
+    provider?: PrismaProvider,
+    escapeLikeWildcards?: boolean,
+): PlainObject {
     const args: PlainObject = {};
 
     if (!options) return args;
 
     const { where, order, pagination } = options;
 
-    const prismaWhere = parsePrismaWhere(where, provider);
+    const prismaWhere = parsePrismaWhere(where, provider, escapeLikeWildcards);
     const prismaOrderBy = parsePrismaOrderBy(order);
 
     if (prismaWhere !== undefined) args.where = prismaWhere;

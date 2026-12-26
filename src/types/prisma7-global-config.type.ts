@@ -39,4 +39,14 @@ export type Prisma7GlobalConfig = {
      * @default false
      */
     allowOmitPk?: boolean;
+    /**
+     * Escapes the `LIKE` wildcards (`%`, `_`) and the escape character (`\`, or `[` on SQL Server) in the value of `contains`,
+     * `startsWith` and `endsWith`, so they are compared literally (e.g. `contains: "100%"` only finds texts that
+     * have the `%` character). Prisma doesn't escape them.
+     *
+     * Not supported on SQLite, where creating an adapter with it on throws `NOT_SUPPORTED`. An adapter-level `escapeLikeWildcards` overrides this value.
+     *
+     * @default false
+     */
+    escapeLikeWildcards?: boolean;
 };
