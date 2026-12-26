@@ -48,7 +48,7 @@ describe("parsePrismaWhere", () => {
         it("should skip undefined fields", () => {
             const where: VSRepoWhere<User> = { id: "1", name: undefined, age: { gt: undefined } };
 
-            expect(parsePrismaWhere(where)).toEqual({ id: "1", age: {} });
+            expect(parsePrismaWhere(where)).toEqual({ id: "1" });
         });
 
         it("should keep Date values untouched", () => {
@@ -236,14 +236,105 @@ describe("parsePrismaWhere", () => {
             const where: VSRepoWhere<User> = { name: { not: { contains: "john", ignoreCase: true } } };
 
             expect(parsePrismaWhere(where)).toEqual({
-                name: { not: { contains: "john", mode: "insensitive" } },
+                AND: [{ NOT: { name: { contains: "john", mode: "insensitive" } } }],
             });
         });
 
         it("should parse between inside not", () => {
             const where: VSRepoWhere<User> = { age: { not: { between: [18, 60] } } };
 
-            expect(parsePrismaWhere(where)).toEqual({ age: { not: { gte: 18, lte: 60 } } });
+            expect(parsePrismaWhere(where)).toEqual({ AND: [{ NOT: { age: { gte: 18, lte: 60 } } }] });
+        });
+
+        it("should negate several operators together, and a not inside another", () => {
+            expect(parsePrismaWhere<User>({ age: { not: { gt: 1, lt: 5 } } })).toEqual({
+                AND: [{ NOT: { age: { gt: 1, lt: 5 } } }],
+            });
+            expect(parsePrismaWhere<User>({ age: { not: { not: 5 } } })).toEqual({
+                AND: [{ NOT: { age: { not: 5 } } }],
+            });
+            expect(parsePrismaWhere<User>({ age: { not: {} } })).toEqual({});
+            expect(parsePrismaWhere<User>({ name: { not: { contains: "a", ignoreCase: true } } })).toEqual({
+                AND: [{ NOT: { name: { contains: "a", mode: "insensitive" } } }],
+            });
+        });
+
+        it("should keep both conditions when between repeats an operator", () => {
+            expect(parsePrismaWhere<User>({ age: { lte: 1, between: [0, 5] } })).toEqual({
+                age: { lte: 1, gte: 0 },
+                AND: [{ age: { lte: 5 } }],
+            });
+        });
+    });
+
+    describe("empty logical operators", () => {
+        const never = { OR: [] };
+
+        it("should accept an object in OR and ignore its empty items", () => {
+            expect(parsePrismaWhere<User>({ OR: { age: 1 } })).toEqual({ OR: [{ age: 1 }] });
+            expect(parsePrismaWhere<User>({ OR: [{}, { age: undefined }, { age: 1 }] })).toEqual({ OR: [{ age: 1 }] });
+            expect(parsePrismaWhere<User>({ OR: [{ AND: [{}] }] })).toEqual(never);
+        });
+
+        it("should not let Prisma ignore an empty OR next to other filters", () => {
+            expect(parsePrismaWhere<User>({ OR: [], age: 1 })).toEqual(never);
+            expect(parsePrismaWhere<User>({ AND: [{ OR: [] }, { age: 1 }] })).toEqual(never);
+            expect(parsePrismaWhere<User>({ OR: [{ OR: [], age: 1 }, { age: 2 }] })).toEqual({ OR: [{ age: 2 }] });
+        });
+
+        it("should treat the negation of an empty OR as always true", () => {
+            expect(parsePrismaWhere<User>({ NOT: { OR: [] } })).toEqual({});
+            expect(parsePrismaWhere<User>({ OR: [{ NOT: { OR: [] } }, { age: 1 }] })).toEqual({});
+            expect(parsePrismaWhere<User>({ NOT: { NOT: { OR: [] } } })).toEqual(never);
+        });
+    });
+
+    it("should compare the exact text in equals and not with ignoreCase, without wildcards", () => {
+        const parseName = (name: VSRepoWhere<User>["name"]) => parsePrismaWhere<User>({ name });
+        const mode = "insensitive";
+
+        expect(parseName({ equals: "a_", ignoreCase: true })).toEqual({ name: { in: ["a_"], mode } });
+        expect(parseName({ not: "a_", ignoreCase: true })).toEqual({ name: { notIn: ["a_"], mode } });
+        expect(parseName({ not: { equals: "a_" }, ignoreCase: true })).toEqual({
+            AND: [{ NOT: { name: { in: ["a_"], mode } } }],
+        });
+        expect(parseName({ equals: "a", in: ["A", "b"], ignoreCase: true })).toEqual({
+            name: { in: ["a"], mode },
+            AND: [{ name: { in: ["A", "b"], mode } }],
+        });
+        expect(parsePrismaWhere({ name: { equals: null, not: null, ignoreCase: true } } as any)).toEqual({
+            name: { equals: null, not: null, mode },
+        });
+        expect(parseName({ equals: "a_" })).toEqual({ name: { equals: "a_" } });
+    });
+
+    it("should escape the wildcards of contains, startsWith and endsWith only with escapeLikeWildcards", () => {
+        const where: VSRepoWhere<User> = {
+            name: { contains: "1%", startsWith: "a_", endsWith: "\\" },
+            OR: [{ name: { equals: "%", not: { contains: "_" } } }],
+            address: { _with: { city: { contains: "%" } }, _without: { city: { contains: "_" } } },
+            posts: { _every: { title: { startsWith: "%" } } },
+        };
+
+        expect(parsePrismaWhere(where, "postgresql", true)).toEqual({
+            name: { contains: "1\\%", startsWith: "a\\_", endsWith: "\\\\" },
+            OR: [{ name: { equals: "%", not: { contains: "\\_" } } }],
+            address: { is: { city: { contains: "\\%" } } },
+            posts: { every: { title: { startsWith: "\\%" } } },
+            AND: [
+                {
+                    OR: [{ address: { isNot: {} } }, { address: { is: { NOT: { city: { contains: "\\_" } } } } }],
+                },
+            ],
+        });
+        expect(parsePrismaWhere<User>({ name: { contains: "1%" } })).toEqual({ name: { contains: "1%" } });
+    });
+
+    it("should pass ignoreCase on to a not that goes to the NOT of the where", () => {
+        const where: VSRepoWhere<User> = { name: { not: { contains: "a", startsWith: "b" }, ignoreCase: true } };
+
+        expect(parsePrismaWhere(where)).toEqual({
+            AND: [{ NOT: { name: { contains: "a", startsWith: "b", mode: "insensitive" } } }],
         });
     });
 
@@ -288,16 +379,65 @@ describe("parsePrismaWhere", () => {
     });
 
     describe("to-one relations", () => {
+        const missing = { address: { isNot: {} } };
+
         it("should convert _with to is", () => {
             const where: VSRepoWhere<User> = { address: { _with: { city: "Aracaju" } } };
 
             expect(parsePrismaWhere(where)).toEqual({ address: { is: { city: "Aracaju" } } });
         });
 
-        it("should convert _without to isNot", () => {
+        it("should convert _without to a missing relation or a negation inside of it", () => {
             const where: VSRepoWhere<User> = { address: { _without: { state: "SP" } } };
 
-            expect(parsePrismaWhere(where)).toEqual({ address: { isNot: { state: "SP" } } });
+            expect(parsePrismaWhere(where)).toEqual({
+                AND: [{ OR: [missing, { address: { is: { NOT: { state: "SP" } } } }] }],
+            });
+            expect(parsePrismaWhere<User>({ address: { _without: {} } })).toEqual({ AND: [missing] });
+        });
+
+        it("should move a negation into the relation", () => {
+            const isSp = { _with: { state: "SP" } };
+            const notSp = { OR: [missing, { address: { is: { NOT: { state: "SP" } } } }] };
+
+            expect(parsePrismaWhere<User>({ NOT: { address: isSp } })).toEqual({ AND: [notSp] });
+            expect(parsePrismaWhere<User>({ NOT: { NOT: { address: isSp } } })).toEqual({
+                AND: [{ address: { is: { state: "SP" } } }],
+            });
+            expect(parsePrismaWhere<User>({ NOT: { address: { _without: { state: "SP" } } } })).toEqual({
+                AND: [{ address: { is: { state: "SP" } } }],
+            });
+            expect(
+                parsePrismaWhere<User>({ NOT: [{ age: 1 }, { AND: [{ name: "John" }, { address: isSp }] }] }),
+            ).toEqual({ NOT: [{ age: 1 }], AND: [{ OR: [{ NOT: { name: "John" } }, notSp] }] });
+            expect(parsePrismaWhere<User>({ NOT: { OR: [{ name: "John" }, { address: isSp }] } })).toEqual({
+                AND: [{ AND: [{ NOT: { name: "John" } }, notSp] }],
+            });
+        });
+
+        it("should ignore the empty items of a moved negation", () => {
+            expect(parsePrismaWhere<User>({ NOT: { AND: [{}, { address: { _with: {} } }] } })).toEqual({
+                AND: [missing],
+            });
+            expect(parsePrismaWhere<User>({ NOT: { OR: [], address: { _with: {} } } })).toEqual({});
+        });
+
+        it("should convert an _every with a to-one filter to none", () => {
+            const where: VSRepoWhere<{ user: { posts: { author: { name: string } }[] } }> = {
+                user: { _with: { posts: { _every: { author: { _with: { name: "John" } } } } } },
+            };
+
+            expect(parsePrismaWhere(where)).toEqual({
+                user: {
+                    is: {
+                        posts: {
+                            none: {
+                                OR: [{ author: { isNot: {} } }, { author: { is: { NOT: { name: "John" } } } }],
+                            },
+                        },
+                    },
+                },
+            });
         });
 
         it("should parse operators inside _with/_without", () => {
@@ -311,8 +451,8 @@ describe("parsePrismaWhere", () => {
             expect(parsePrismaWhere(where)).toEqual({
                 address: {
                     is: { city: { startsWith: "ara", mode: "insensitive" } },
-                    isNot: { state: { in: ["SP", "RJ"] } },
                 },
+                AND: [{ OR: [missing, { address: { is: { NOT: { state: { in: ["SP", "RJ"] } } } } }] }],
             });
         });
     });
@@ -359,7 +499,18 @@ describe("parsePrismaWhere", () => {
                 active: true,
                 OR: [
                     { name: "John" },
-                    { AND: [{ age: { gte: 18, lte: 30 } }, { NOT: { address: { is: { state: "SP" } } } }] },
+                    {
+                        AND: [
+                            { age: { gte: 18, lte: 30 } },
+                            {
+                                AND: [
+                                    {
+                                        OR: [{ address: { isNot: {} } }, { address: { is: { NOT: { state: "SP" } } } }],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
                 ],
             });
         });
@@ -402,7 +553,8 @@ describe("parsePrismaWhere", () => {
             };
 
             expect(parsePrismaWhere(where)).toEqual({
-                address: { is: { OR: [{ city: "Aracaju" }, { state: "SP" }] }, isNot: { NOT: { state: "RJ" } } },
+                address: { is: { OR: [{ city: "Aracaju" }, { state: "SP" }] } },
+                AND: [{ OR: [{ address: { isNot: {} } }, { address: { is: { NOT: { NOT: { state: "RJ" } } } } }] }],
             });
         });
     });

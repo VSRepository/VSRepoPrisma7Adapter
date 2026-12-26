@@ -14,15 +14,19 @@ export function parsePrismaSelect<T>(
     relations: VSRepoSelect<T>,
     relationsOptions?: VSRepoRelationsOptions<T>,
     provider?: PrismaProvider,
+    escapeLikeWildcards?: boolean,
 ): PlainObject {
     const select: PlainObject = {};
 
     for (const [key, value] of Object.entries(relations)) {
         const options = value ? (relationsOptions as PlainObject | undefined)?.[key] : undefined;
-        const args = parsePrismaRelationArgs(options, provider);
+        const args = parsePrismaRelationArgs(options, provider, escapeLikeWildcards);
 
         if (isPlainObject(value)) {
-            select[key] = { ...args, select: parsePrismaSelect(value, options?.relationsOptions, provider) };
+            select[key] = {
+                ...args,
+                select: parsePrismaSelect(value, options?.relationsOptions, provider, escapeLikeWildcards),
+            };
         } else if (value && Object.keys(args).length > 0) {
             select[key] = args;
         } else {

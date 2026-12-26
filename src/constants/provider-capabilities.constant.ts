@@ -30,3 +30,14 @@ export const SKIP_DUPLICATES_PROVIDERS: ReadonlySet<PrismaProvider> = new Set<Pr
     "mysql",
     "cockroachdb",
 ]);
+
+/**
+ * Providers where a `LIKE` wildcard can be escaped without an `ESCAPE` clause, which Prisma doesn't send: with `\`, or
+ * with brackets on SQL Server. `escapeLikeWildcards` only works on them.
+ */
+export const LIKE_ESCAPE_PROVIDERS: ReadonlySet<PrismaProvider> = new Set<PrismaProvider>([
+    "postgresql",
+    "mysql",
+    "cockroachdb",
+    "sqlserver",
+]);

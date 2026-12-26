@@ -6,6 +6,40 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- `escapeLikeWildcards` option in the adapter config and in `setGlobalConfig`: compares `%` and `_` literally in `contains`, `startsWith` and `endsWith`, which Prisma treats as wildcards. It also escapes the escape character itself, `\` (on SQL Server, `[`). Off by default. Not supported on SQLite, where creating the adapter with it on throws `NOT_SUPPORTED`
+
+### Fixed
+
+- An empty `OR` next to other filters or inside an `AND`, such as `{ OR: [], name: "Ana" }`, now matches nothing. Before, Prisma ignored it, so it could match every record, even in `deleteMany` and `updateMany`. This includes any `OR: []` in a repository with soft-delete
+- `not` with `between` or with more than one operator now negates them together. Before, `{ age: { not: { between: [18, 60] } } }` never matched
+- `not` with a direct value inside another `not`, such as `{ not: { not: "Ana" } }`, now goes back to the original condition
+- `between` with `gte` or `lte` on the same field no longer discards one of them
+- `updateMany` and `deleteMany` no longer match records that `findMany` doesn't return when a negated to-one filter compares a `null` field of the related record, such as `{ author: { _without: { name: "Bob" } } }` with an author whose `name` is `null`
+- `equals` and `not` with `ignoreCase` no longer treat `%` and `_` as wildcards. Before, `{ email: { equals: "%", ignoreCase: true } }`, or `findByEmailIgnoreCase("%")`, matched every record with an email
+- `ignoreCase` inside `not`, and `OR` with an object instead of an array, no longer throw
+
+## [Unreleased] (Português)
+
+### Adicionado
+
+- Opção `escapeLikeWildcards` na config do adapter e no `setGlobalConfig`: compara `%` e `_` literalmente no `contains`, `startsWith` e `endsWith`, que o Prisma trata como curingas. Também escapa o próprio caractere de escape, `\` (no SQL Server, o `[`). Desligada por padrão. Não funciona no SQLite, em que criar o adapter com ela ligada lança `NOT_SUPPORTED`
+
+### Corrigido
+
+- Um `OR` vazio ao lado de outros filtros ou dentro de um `AND`, como `{ OR: [], name: "Ana" }`, agora não bate com nada. Antes, o Prisma o ignorava, e ele podia bater com todos os registros, até no `deleteMany` e no `updateMany`. Isso inclui qualquer `OR: []` em um repository com soft-delete
+- `not` com `between` ou com mais de um operador agora nega todos juntos. Antes, `{ age: { not: { between: [18, 60] } } }` nunca batia
+- `not` com um valor direto dentro de outro `not`, como `{ not: { not: "Ana" } }`, agora volta à condição original
+- `between` com `gte` ou `lte` no mesmo campo não descarta mais um deles
+- `updateMany` e `deleteMany` não batem mais com registros que o `findMany` não traz quando um filtro to-one negado compara um campo `null` do registro relacionado, como `{ author: { _without: { name: "Bob" } } }` com um autor de `name` `null`
+- `equals` e `not` com `ignoreCase` não tratam mais `%` e `_` como curingas. Antes, `{ email: { equals: "%", ignoreCase: true } }`, ou `findByEmailIgnoreCase("%")`, batia com todos os registros com email
+- `ignoreCase` dentro do `not`, e `OR` com um objeto em vez de um array, não lançam mais erro
+
+---
+
 ## [2.0.0-dev.10] - 2026-12-24
 
 ### Added

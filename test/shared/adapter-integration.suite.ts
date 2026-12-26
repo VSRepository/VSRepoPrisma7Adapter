@@ -7,7 +7,7 @@ import {
     VSRepoAdapterError,
     VSRepository,
 } from "vsrepo";
-import type { MethodOptions, SeeMode, VSRepoRelationsConfig, VSRepoWhere } from "vsrepo";
+import type { MethodOptions, SeeMode, VSRepoFieldWhere, VSRepoRelationsConfig, VSRepoWhere } from "vsrepo";
 import "reflect-metadata";
 import { VSRepoPrisma7Adapter } from "../../src/prisma7.adapter.js";
 import { PrismaProvider } from "../../src/types/prisma-provider.type.js";
@@ -24,6 +24,8 @@ export interface ProviderCapabilities {
     skipDuplicates: boolean;
     /** Prisma's `mode: "insensitive"` filter, i.e. `ignoreCase` (PostgreSQL only, see the README). */
     insensitiveMode: boolean;
+    /** `escapeLikeWildcards`: whether a wildcard can be escaped without an `ESCAPE` clause (not on SQLite). */
+    likeEscape: boolean;
     /**
      * Whether a read made OUTSIDE an open transaction returns immediately without seeing its
      * uncommitted writes. False on SQLite (single connection: it sees them), on SQL Server
@@ -1041,6 +1043,33 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 await seedDirectory();
             });
 
+            it("should treat empty filters and null values as the contract says", async () => {
+                const find = async (where: VSRepoWhere<UserRow>) => names(await users.findMany(where));
+                const all = await find({});
+
+                expect(await find({ NOT: {} })).toEqual(all);
+                expect(await find({ OR: [] })).toEqual([]);
+                expect(await find({ OR: [{}] })).toEqual([]);
+                expect(await find({ OR: [{ AND: [{}] }] })).toEqual([]);
+                expect(await find({ NOT: { AND: [{}] } })).toEqual(all);
+                expect(await find({ OR: [{ posts: { _every: {} } }] })).toEqual(all);
+                expect(await find({ NOT: { posts: { _every: {} } } })).toEqual([]);
+                expect(await find({ AND: [{ OR: [] }, { name: "Alice" }] })).toEqual([]);
+                expect(await find({ OR: [], name: "Alice" })).toEqual([]);
+                expect(await find({ OR: { name: "Alice" } })).toEqual(["Alice"]);
+                expect(await find({ id: { not: { between: [-2, -1] } } })).toEqual(all);
+                expect(await find({ name: { not: { not: "Alice" } } })).toEqual(["Alice"]);
+                expect(await find({ OR: [{}, { name: undefined }, { name: "Alice" }] })).toEqual(["Alice"]);
+
+                const { id: authorId } = (await users.findOne({ name: "Alice" }))!;
+                await posts.create({ title: "no content", content: null, authorId });
+                const every = (content: VSRepoFieldWhere<string | null>) =>
+                    users.exists({ id: authorId, posts: { _every: { content } } });
+
+                expect(await every({ startsWith: "x" })).toBe(true);
+                expect(await every({ startsWith: "x", not: null })).toBe(false);
+            });
+
             it("should match equality, in and notIn", async () => {
                 expect(names(await users.findMany({ name: "Alice" }))).toEqual(["Alice"]);
                 expect(names(await users.findMany({ name: { in: ["Alice", "Bob"] } }))).toEqual(["Alice", "Bob"]);
@@ -1198,6 +1227,57 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 ).toEqual(["a1", "a2"]);
             });
 
+            it("should escape the LIKE wildcards only with escapeLikeWildcards", async () => {
+                const create = () =>
+                    new VSRepoPrisma7Adapter<PostRow>(prisma, {
+                        modelName: "post",
+                        pkName: "id",
+                        escapeLikeWildcards: true,
+                    });
+                const titles = (found: PostRow[]) => found.map(p => p.title).sort(compareText);
+
+                if (!capabilities.likeEscape) {
+                    expect(create).toThrow(expect.objectContaining({ code: AdapterErrorCode.NOT_SUPPORTED }));
+                    return;
+                }
+
+                const alice = (await users.findOne({ name: "Alice" }))!;
+                for (const title of ["100% off", "1000 off", "a_b", "axb", "c\\d", "[x]"])
+                    await seedPost(alice.id, { title });
+                const escaped = create();
+
+                expect(titles(await posts.findMany({ title: { contains: "100%" } }))).toEqual(["100% off", "1000 off"]);
+                expect(titles(await escaped.findMany({ title: { contains: "100%" } }))).toEqual(["100% off"]);
+                expect(titles(await escaped.findMany({ title: { startsWith: "a_" } }))).toEqual(["a_b"]);
+                expect(titles(await escaped.findMany({ title: { endsWith: "\\d" } }))).toEqual(["c\\d"]);
+                expect(titles(await escaped.findMany({ title: { contains: "[x]" } }))).toEqual(["[x]"]);
+                expect(await escaped.deleteMany({ title: { contains: "%" } })).toBe(1);
+            });
+
+            it("should treat null in a to-one filter the same way in reads and writes", async () => {
+                const alice = (await users.findOne({ name: "Alice" }))!;
+                const unnamed = (await users.findOne({ name: null }))!;
+                await seedPost(alice.id, { title: "a1" });
+                await seedPost(unnamed.id, { title: "n1" });
+
+                const unknown: VSRepoWhere<PostRow>[] = [
+                    { author: { _without: { name: "Alice" } } },
+                    { NOT: { author: { _with: { name: "Alice" } } } },
+                    { NOT: { OR: [{ title: "x" }, { author: { _with: { name: "Alice" } } }] } },
+                ];
+
+                for (const where of unknown) {
+                    expect(await posts.findMany(where)).toEqual([]);
+                    expect(await posts.count(where)).toBe(0);
+                    expect(await posts.updateMany(where, { title: "changed" })).toBe(0);
+                    expect(await posts.deleteMany(where)).toBe(0);
+                }
+
+                const orNull = { author: { _without: { name: "Alice", NOT: { name: null } } } };
+                expect((await posts.findMany(orNull)).map(p => p.title)).toEqual(["n1"]);
+                expect(await posts.deleteMany(orNull)).toBe(1);
+            });
+
             it("should reject 'like' nested inside a relation filter", async () => {
                 await expect(users.findMany({ posts: { _some: { title: { like: "%x%" } } } })).rejects.toMatchObject({
                     code: AdapterErrorCode.NOT_SUPPORTED,
@@ -1209,6 +1289,19 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                     const found = await users.findMany({ name: { contains: "ALI", ignoreCase: true } });
 
                     expect(names(found)).toEqual(["Alice"]);
+                });
+
+                it("should not treat % and _ as wildcards in equals and not with ignoreCase", async () => {
+                    const find = async (name: object) =>
+                        names(await users.findMany({ name: { ...name, ignoreCase: true } }));
+                    const everyone = ["Alice", "Bob", "Carol", "Dave"];
+
+                    expect(await find({ equals: "ALICE" })).toEqual(["Alice"]);
+                    expect(await find({ equals: "%" })).toEqual([]);
+                    expect(await find({ equals: "ALIC_" })).toEqual([]);
+                    expect(await find({ not: "%" })).toEqual(everyone);
+                    expect(await find({ not: { equals: "ALIC_" } })).toEqual(everyone);
+                    expect(await find({ not: "ALICE" })).toEqual(["Bob", "Carol", "Dave"]);
                 });
 
                 it("should match case-sensitively without ignoreCase", async () => {
