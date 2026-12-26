@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ---
 
-## [Unreleased]
+## [2.0.0-dev.11] - 2026-12-26
 
 ### Added
 
@@ -22,7 +22,11 @@ All notable changes to this project will be documented in this file.
 - `equals` and `not` with `ignoreCase` no longer treat `%` and `_` as wildcards. Before, `{ email: { equals: "%", ignoreCase: true } }`, or `findByEmailIgnoreCase("%")`, matched every record with an email
 - `ignoreCase` inside `not`, and `OR` with an object instead of an array, no longer throw
 
-## [Unreleased] (Português)
+### Changed
+
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.14`**
+
+## [2.0.0-dev.11] - 2026-12-26 (Português)
 
 ### Adicionado
 
@@ -37,6 +41,10 @@ All notable changes to this project will be documented in this file.
 - `updateMany` e `deleteMany` não batem mais com registros que o `findMany` não traz quando um filtro to-one negado compara um campo `null` do registro relacionado, como `{ author: { _without: { name: "Bob" } } }` com um autor de `name` `null`
 - `equals` e `not` com `ignoreCase` não tratam mais `%` e `_` como curingas. Antes, `{ email: { equals: "%", ignoreCase: true } }`, ou `findByEmailIgnoreCase("%")`, batia com todos os registros com email
 - `ignoreCase` dentro do `not`, e `OR` com um objeto em vez de um array, não lançam mais erro
+
+### Alterado
+
+- **Peer dependency `vsrepo` elevada para `^3.0.0-dev.14`**
 
 ---
 
