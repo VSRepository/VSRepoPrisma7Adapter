@@ -73,19 +73,23 @@ const scalarFieldsOf = (model: RuntimeModel) =>
  *   `kind` is left out, which makes the validation skip only the cardinality checks. The `entityReference` is the name
  *   of the related model, the same that `resolvePrismaModelName` returns for it.
  *
+ * `relationKeys` has those same scalar fields for the relations of `configuredRelations` only: what the write parser
+ * keeps of a related object. A relation whose model isn't known is left out of it, so it isn't filtered.
+ *
  * If the runtime data model isn't available, it falls back to `delegate.fields` (public, scalars only) and leaves
- * `relations` out, which makes the validation skip what depends on the relations.
+ * `relations` out, which makes the validation skip what depends on the relations. `relationKeys` is empty then.
  */
 export function describePrismaEntityFields(
     prisma: unknown,
     modelName: string,
     configuredRelations?: ConfiguredRelations,
-): VSRepoEntityFields {
+): { entityFields: VSRepoEntityFields; relationKeys: ReadonlyMap<string, ReadonlySet<string>> } {
     const delegate = (prisma as Record<string, { fields: object }>)[modelName]!;
     const dataModel = readRuntimeDataModel(prisma);
     const model = dataModel?.models[resolvePrismaModelName(prisma, modelName)];
+    const relationKeys = new Map<string, ReadonlySet<string>>();
 
-    if (!dataModel || !model) return { scalarFields: Object.keys(delegate.fields) };
+    if (!dataModel || !model) return { entityFields: { scalarFields: Object.keys(delegate.fields) }, relationKeys };
 
     const relations: Record<string, VSRepoRelationField> = {};
 
@@ -102,11 +106,16 @@ export function describePrismaEntityFields(
 
         if (target) {
             relation.entityReference = field.type;
+
+            if (configuredRelations?.[field.name]) {
+                relationKeys.set(field.name, new Set(scalarFieldsOf(target)));
+            }
+
             relation.scalarFields = () => scalarFieldsOf(target);
         }
 
         relations[field.name] = relation;
     }
 
-    return { scalarFields: scalarFieldsOf(model), relations };
+    return { entityFields: { scalarFields: scalarFieldsOf(model), relations }, relationKeys };
 }

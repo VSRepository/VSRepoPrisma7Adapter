@@ -961,4 +961,98 @@ describe("parsePrismaWriteData", () => {
             });
         });
     });
+
+    describe("fields of the related objects", () => {
+        const relationKeys = new Map([
+            ["address", new Set(["id", "street", "userId"])],
+            ["posts", new Set(["id", "title"])],
+        ]);
+
+        function parseNested(
+            obj: Record<string, unknown>,
+            config: Record<string, Relation<any>>,
+            onNestedDrop?: (relationName: string, fields: string[]) => void,
+        ) {
+            const knownKeys = new Set([...Object.keys(obj), ...Object.keys(config)]);
+
+            return parsePrismaWriteData(
+                obj,
+                "id",
+                knownKeys,
+                relations(config),
+                true,
+                false,
+                relationKeys,
+                onNestedDrop,
+            );
+        }
+
+        it.each(["add", "set"] as const)("should drop the unknown fields of to-many items (%s)", onUpdate => {
+            const posts = [
+                { id: "1", title: "A", tags: [{ code: "x" }], author: { id: "9" } },
+                { title: "B", tags: [] },
+            ];
+
+            const { create, update } = parseNested({ id: "9", posts }, { posts: rel("otm", onUpdate) });
+
+            expect(create.posts).toEqual({
+                create: [{ title: "B" }],
+                connectOrCreate: [{ where: { id: "1" }, create: { id: "1", title: "A" } }],
+            });
+            expect(update.posts).toMatchObject({
+                create: [{ title: "B" }],
+                upsert: [{ where: { id: "1" }, create: { id: "1", title: "A" }, update: { title: "A" } }],
+            });
+            expect(JSON.stringify({ create, update })).not.toMatch(/tags|author/);
+        });
+
+        it("should drop the unknown fields of a to-one object, with or without pk", () => {
+            const config = { address: rel("oto", "upsert", { fkThere: "userId" }) };
+            const address = { street: "Rua A", userId: "9", user: { id: "9" } };
+
+            expect(parseNested({ address: { id: "1", ...address } }, config).update).toEqual({
+                address: {
+                    upsert: { where: { id: "1" }, create: { id: "1", street: "Rua A" }, update: { street: "Rua A" } },
+                },
+            });
+            expect(parseNested({ address }, config).create).toEqual({ address: { create: { street: "Rua A" } } });
+        });
+
+        it("should still disconnect a to-one relation with null", () => {
+            expect(parseNested({ address: null }, { address: rel("oto") }).update).toEqual({
+                address: { disconnect: true },
+            });
+        });
+
+        it("should not filter a relation whose fields aren't known", () => {
+            const tag = { name: "ts", extra: 1 };
+
+            expect(parseNested({ tags: [tag] }, { tags: rel("mtm") }).create.tags.create).toEqual([tag]);
+        });
+
+        it("should report the dropped fields once per relation, ignoring the undefined ones", () => {
+            const onNestedDrop = vi.fn();
+            const posts = [
+                { title: "A", tags: [] },
+                { title: "B", tags: [], author: undefined },
+            ];
+
+            parseNested(
+                { posts, address: { street: "Rua A" } },
+                { posts: rel("otm"), address: rel("oto") },
+                onNestedDrop,
+            );
+
+            expect(onNestedDrop.mock.calls).toEqual([["posts", ["tags"]]]);
+        });
+
+        it("should not mutate the payload", () => {
+            const payload = { posts: [{ id: "1", title: "A", tags: [{ code: "x" }] }] };
+            const copy = structuredClone(payload);
+
+            parseNested(payload, { posts: rel("otm") });
+
+            expect(payload).toEqual(copy);
+        });
+    });
 });

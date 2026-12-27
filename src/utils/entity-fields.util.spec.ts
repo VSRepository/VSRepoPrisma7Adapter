@@ -92,15 +92,18 @@ function createPrisma(overrides: Record<string, unknown> = {}): any {
     };
 }
 
+const describeFields = (...args: Parameters<typeof describePrismaEntityFields>) =>
+    describePrismaEntityFields(...args).entityFields;
+
 describe("describePrismaEntityFields", () => {
     it("should list scalars and enums, and leave out relations and unsupported columns", () => {
-        const { scalarFields } = describePrismaEntityFields(createPrisma(), "user");
+        const { scalarFields } = describeFields(createPrisma(), "user");
 
         expect(scalarFields).toEqual(["id", "email", "name", "balance", "role"]);
     });
 
     it("should describe the relations with their cardinality", () => {
-        const { relations } = describePrismaEntityFields(createPrisma(), "user", userRelations);
+        const { relations } = describeFields(createPrisma(), "user", userRelations);
 
         expect(Object.keys(relations!)).toEqual(["posts", "address"]);
         expect(relations!.posts!.kind).toBe("to-many");
@@ -108,15 +111,15 @@ describe("describePrismaEntityFields", () => {
     });
 
     it("should list, for each relation, the scalar fields of the related model only", () => {
-        const { relations } = describePrismaEntityFields(createPrisma(), "user");
+        const { relations } = describeFields(createPrisma(), "user");
 
         // `author` and `tags` are relations of Post, and Prisma can't filter a relation by its key: `authorId` is the field.
         expect(relations!.posts!.scalarFields!()).toEqual(["id", "title", "authorId"]);
         expect(relations!.address!.scalarFields!()).toEqual(["id", "street", "city", "userId"]);
     });
 
-    it("should handle circular relations, since scalarFields is lazy", () => {
-        const { relations } = describePrismaEntityFields(createPrisma(), "post");
+    it("should handle circular relations", () => {
+        const { relations } = describeFields(createPrisma(), "post");
 
         expect(relations!.author!.scalarFields!()).toContain("email");
         expect(relations!.tags!.scalarFields!()).toEqual(["id", "name"]);
@@ -127,7 +130,7 @@ describe("describePrismaEntityFields", () => {
             models: { User: { fields: [field("id"), field("ghost", "object", { type: "Ghost" })] } },
         };
 
-        const { relations } = describePrismaEntityFields(createPrisma({ _runtimeDataModel: dataModel }), "user");
+        const { relations } = describeFields(createPrisma({ _runtimeDataModel: dataModel }), "user");
 
         expect(relations!.ghost).toBeDefined();
         expect(relations!.ghost!.scalarFields).toBeUndefined();
@@ -137,23 +140,20 @@ describe("describePrismaEntityFields", () => {
     it("should find the model without $name, ignoring case", () => {
         const prisma = createPrisma({ user: { fields: { id: {} } } });
 
-        expect(describePrismaEntityFields(prisma, "user").scalarFields).toContain("email");
+        expect(describeFields(prisma, "user").scalarFields).toContain("email");
     });
 
     it("should work on a client that inherits the data model, like one created with $extends", () => {
         const extended = Object.create(createPrisma());
         extended.user = delegate("User", ["id"]);
 
-        expect(describePrismaEntityFields(extended, "user").relations).toBeDefined();
+        expect(describeFields(extended, "user").relations).toBeDefined();
     });
 
     describe("cardinality of the relations", () => {
         const kinds = (prisma: unknown, model: string, relations?: Record<string, { mode?: string }>) =>
             Object.fromEntries(
-                Object.entries(describePrismaEntityFields(prisma, model, relations).relations!).map(([name, r]) => [
-                    name,
-                    r.kind,
-                ]),
+                Object.entries(describeFields(prisma, model, relations).relations!).map(([name, r]) => [name, r.kind]),
             );
 
         it("should come from the mode of the relation in the constructor's config, whatever the data model has", () => {
@@ -183,7 +183,7 @@ describe("describePrismaEntityFields", () => {
         });
 
         it("should be left out when neither the config nor isList has it, which is what the real generator emits", () => {
-            const fields = describePrismaEntityFields(createPrisma(), "user");
+            const fields = describeFields(createPrisma(), "user");
 
             expect(fields.relations!.posts).toBeDefined();
             expect(fields.relations!.posts!.kind).toBeUndefined();
@@ -212,17 +212,34 @@ describe("describePrismaEntityFields", () => {
             ["not an object", "nope"],
             ["without models", {}],
         ])("should fall back to delegate.fields when it is %s", (_label, value) => {
-            const fields = describePrismaEntityFields(createPrisma({ _runtimeDataModel: value }), "user");
+            const fields = describeFields(createPrisma({ _runtimeDataModel: value }), "user");
 
             expect(fields).toEqual({ scalarFields: ["id", "email", "name", "balance", "role"] });
             expect(fields.relations).toBeUndefined();
         });
 
         it("should fall back when the model isn't in the data model", () => {
-            const fields = describePrismaEntityFields(createPrisma({ _runtimeDataModel: { models: {} } }), "user");
+            const fields = describeFields(createPrisma({ _runtimeDataModel: { models: {} } }), "user");
 
             expect(fields.relations).toBeUndefined();
             expect(fields.scalarFields).toContain("email");
+        });
+    });
+
+    describe("relationKeys", () => {
+        const relationKeys = (...args: Parameters<typeof describePrismaEntityFields>) => [
+            ...describePrismaEntityFields(...args).relationKeys,
+        ];
+
+        it("should map only the configured relations to the scalar fields of their model", () => {
+            expect(relationKeys(createPrisma(), "user", { posts: { mode: "otm" } })).toEqual([
+                ["posts", new Set(["id", "title", "authorId"])],
+            ]);
+        });
+
+        it("should be empty without configured relations or without the runtime data model", () => {
+            expect(relationKeys(createPrisma(), "user")).toEqual([]);
+            expect(relationKeys(createPrisma({ _runtimeDataModel: undefined }), "user", userRelations)).toEqual([]);
         });
     });
 });

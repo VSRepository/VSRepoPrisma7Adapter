@@ -6,6 +6,28 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- `order` with more than one field in the same object, such as `{ name: "asc", balance: "desc" }`, now sorts by all of them, in the order of the keys, instead of throwing `INVALID_DATA`. This also applies to the fields of a relation and to the `order` of `relationsOptions`
+- Saving a record loaded with nested relations, such as `{ posts: { tags: true } }`, no longer fails because of the relations inside the related records. Only the scalar fields of a related record are written, and its own relations are left out, like a relation that isn't configured. The relation still needs `fkThere` when the related record carries its FK
+
+### Changed
+
+- Prisma's nested write syntax inside a related object, such as `posts: [{ title: "A", tags: { create: [...] } }]`, which was undocumented and not covered by the types, is now left out of the write instead of being sent to Prisma
+
+## [Unreleased] (Português)
+
+### Corrigido
+
+- `order` com mais de um campo no mesmo objeto, como `{ name: "asc", balance: "desc" }`, agora ordena por todos eles, na ordem das chaves, em vez de lançar `INVALID_DATA`. Isso também vale para os campos de uma relation e para o `order` do `relationsOptions`
+- Salvar um registro carregado com relations aninhadas, como `{ posts: { tags: true } }`, não falha mais por causa das relations dentro dos registros relacionados. Só os campos escalares de um relacionado são escritos, e as relations dele ficam de fora, como uma relation não configurada. A relation ainda precisa do `fkThere` quando o relacionado traz a FK dele
+
+### Alterado
+
+- A sintaxe de nested write do Prisma dentro de um objeto relacionado, como `posts: [{ title: "A", tags: { create: [...] } }]`, que não era documentada nem coberta pelos tipos, agora fica fora da escrita em vez de ser enviada ao Prisma
+
 ## [2.0.0-dev.11] - 2026-12-26
 
 ### Added

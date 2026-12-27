@@ -67,6 +67,12 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
     private readonly knownKeys: ReadonlySet<string>;
 
+    /** Scalar fields of the related model of each configured relation (see `describePrismaEntityFields`). */
+    private readonly relationKeys: ReadonlyMap<string, ReadonlySet<string>>;
+
+    /** What `getEntityFields()` returns, computed once. */
+    private readonly entityFields: VSRepoEntityFields;
+
     private readonly contextName?: string;
 
     /** Global configs by context name. The default context has no name (`undefined`). */
@@ -101,6 +107,11 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
             ...Object.keys((this.prisma as any)[this.modelName].fields),
             ...(this.relations ? Object.keys(this.relations) : []),
         ]);
+
+        const { entityFields, relationKeys } = describePrismaEntityFields(this.prisma, this.modelName, this.relations);
+
+        this.entityFields = entityFields;
+        this.relationKeys = relationKeys;
 
         this.logger.logInfo(
             `${this.constructor.name} initialized (pkName: '${this.pkName}'${
@@ -473,7 +484,17 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
     /** Runs `parsePrismaWriteData` with this adapter's `pkName`, `relations` and `allowOmitPk`. */
     private parseData(obj: any, omitPkInUpdate?: boolean) {
-        return parsePrismaWriteData(obj, this.pkName, this.knownKeys, this.relations, omitPkInUpdate, this.allowOmitPk);
+        return parsePrismaWriteData(
+            obj,
+            this.pkName,
+            this.knownKeys,
+            this.relations,
+            omitPkInUpdate,
+            this.allowOmitPk,
+            this.relationKeys,
+            (relationName, fields) =>
+                this.logger.logDebug(`Fields left out of the nested write of '${relationName}':`, fields),
+        );
     }
 
     /** Fetches a single record matching `where`. */
@@ -1093,7 +1114,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
      * the scalar fields are returned (from `delegate.fields`), and what depends on the relations isn't validated.
      */
     override getEntityFields(): VSRepoEntityFields {
-        return describePrismaEntityFields(this.prisma, this.modelName, this.relations);
+        return this.entityFields;
     }
 
     /** Returns the name of the model in the Prisma schema (e.g. `"User"`, for the delegate `prisma.user`). */

@@ -358,6 +358,16 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 expect(rows.map(r => r.name)).toEqual(["C", "B", "A"]);
             });
 
+            it("should order by several fields of the same object", async () => {
+                await seedUser({ name: "B", email: "b1@mail.com", balance: 1 });
+                await seedUser({ name: "A", email: "a2@mail.com", balance: 1 });
+                await seedUser({ name: "C", email: "c3@mail.com", balance: 0 });
+
+                const rows = await users.findMany({}, { order: { balance: "asc", name: "desc" } });
+
+                expect(rows.map(r => r.name)).toEqual(["C", "B", "A"]);
+            });
+
             it("should include relations", async () => {
                 const john = await seedUser({
                     name: "John",
@@ -427,6 +437,23 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 );
 
                 expect(titles(found!.posts)).toEqual(["e", "d", "c", "b", "a"]);
+            });
+
+            it("should order the loaded to-many relation by several fields of the same object", async () => {
+                const john = await seedUser({ name: "John" });
+                await seedPost(john.id, { title: "b", content: "1" });
+                await seedPost(john.id, { title: "a", content: "1" });
+                await seedPost(john.id, { title: "c", content: "0" });
+
+                const found = await users.findOne(
+                    { id: john.id },
+                    {
+                        relations: { posts: true },
+                        relationsOptions: { posts: { order: { content: "asc", title: "desc" } } },
+                    },
+                );
+
+                expect(titles(found!.posts)).toEqual(["c", "b", "a"]);
             });
 
             it("should paginate the loaded to-many relation", async () => {
@@ -1972,6 +1999,60 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                     expect(error.code).toBe(AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION);
                 }
             }
+        });
+
+        describe("nested relations of a related record", () => {
+            let usersWithFk: VSRepoPrisma7Adapter<UserRow>;
+
+            beforeAll(() => {
+                usersWithFk = new VSRepoPrisma7Adapter<UserRow>(prisma, {
+                    modelName: "user",
+                    pkName: "id",
+                    relations: { posts: { mode: "otm", pk: "id", fkThere: "authorId" } },
+                    logLevel: VSLogLevel.NONE,
+                });
+            });
+
+            async function seedPostWithTag() {
+                const john = await seedUser({ name: "John" });
+                const post = await prisma.post.create({
+                    data: { title: "a", authorId: john.id, tags: { create: { name: "ts" } } },
+                });
+
+                return { john, post };
+            }
+
+            it("should save a record loaded with nested relations, writing the related record but not its relations", async () => {
+                const { john, post } = await seedPostWithTag();
+                const loaded = (await usersWithFk.findOne({ id: john.id }, { relations: { posts: { tags: true } } }))!;
+                loaded.name = "Johnny";
+                loaded.posts![0]!.title = "b";
+                loaded.posts![0]!.tags![0]!.name = "Never persisted";
+
+                await usersWithFk.save(loaded);
+
+                await expect(
+                    prisma.user.findUnique({ where: { id: john.id }, include: { posts: { include: { tags: true } } } }),
+                ).resolves.toMatchObject({
+                    name: "Johnny",
+                    posts: [{ id: post.id, title: "b", tags: [{ name: "ts" }] }],
+                });
+            });
+
+            it("should save a record loaded with a circular relation", async () => {
+                const { john } = await seedPostWithTag();
+                const loaded = (await usersWithFk.findOne(
+                    { id: john.id },
+                    { relations: { posts: { author: true } } },
+                ))!;
+                loaded.name = "Johnny";
+
+                await usersWithFk.saveMany([loaded]);
+
+                await expect(prisma.user.findUnique({ where: { id: john.id } })).resolves.toMatchObject({
+                    name: "Johnny",
+                });
+            });
         });
 
         describe("a relation that is not configured", () => {
