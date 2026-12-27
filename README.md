@@ -229,6 +229,19 @@ new Prisma7Adapter(prisma, { modelName: "address", pkName: "id" });
 
 Since the relation object is dropped, a scalar FK in the payload (`userId`) goes through as is, together with the primary key. That makes it the simplest way around the [`allowOmitPk` problem](#allowomitpk) when you only want to keep the FK: `address.save(addressLoadedWithItsUser)` updates the address and never touches the user.
 
+The same goes for the relations **inside** a related record: only its scalar fields are written, so its own relations are dropped, and changes to them are not saved. Persist them through the repository of that entity.
+
+```typescript
+// UserRepository, with relations: { posts: { mode: "otm", pk: "id", fkThere: "authorId" } }
+const user = await userRepository.getOrThrow(1, { relations: { posts: { tags: true } } });
+
+user.name = "João";
+
+await userRepository.save(user); // writes the user and its posts, never the tags
+```
+
+A loaded related record also carries its FK (`authorId`), so the relation needs [`fkThere`](#fkhere-and-fkthere) here.
+
 #### `fkHere` and `fkThere`
 
 In a one-to-one or many-to-one relation, only one side keeps the foreign key column. For `Address.user`, that's `Address.userId`. Tell the adapter which side each entity is on:

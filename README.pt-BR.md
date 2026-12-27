@@ -229,6 +229,19 @@ new Prisma7Adapter(prisma, { modelName: "address", pkName: "id" });
 
 Como o objeto de relation é descartado, uma FK escalar no payload (`userId`) passa como está, junto da primary key. Isso faz dela a forma mais simples de contornar o [problema do `allowOmitPk`](#allowomitpk) quando você só quer manter a FK: `address.save(addressCarregadoComUser)` atualiza o address e nunca toca no user.
 
+O mesmo vale para as relations **dentro** de um registro relacionado: só os campos escalares dele são escritos, então as relations dele são descartadas, e alterações nelas não são salvas. Persista-as pelo repository daquela entidade.
+
+```typescript
+// UserRepository, com relations: { posts: { mode: "otm", pk: "id", fkThere: "authorId" } }
+const user = await userRepository.getOrThrow(1, { relations: { posts: { tags: true } } });
+
+user.name = "João";
+
+await userRepository.save(user); // escreve o user e os posts dele, nunca as tags
+```
+
+Um registro relacionado carregado também traz a FK dele (`authorId`), então a relation precisa do [`fkThere`](#fkhere-e-fkthere) aqui.
+
 #### `fkHere` e `fkThere`
 
 Numa relation one-to-one ou many-to-one, só um dos lados guarda a coluna da foreign key. Em `Address.user`, é a `Address.userId`. Informe ao adapter em qual lado cada entidade está:

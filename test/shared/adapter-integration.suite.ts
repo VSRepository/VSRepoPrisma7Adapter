@@ -2001,6 +2001,60 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             }
         });
 
+        describe("nested relations of a related record", () => {
+            let usersWithFk: VSRepoPrisma7Adapter<UserRow>;
+
+            beforeAll(() => {
+                usersWithFk = new VSRepoPrisma7Adapter<UserRow>(prisma, {
+                    modelName: "user",
+                    pkName: "id",
+                    relations: { posts: { mode: "otm", pk: "id", fkThere: "authorId" } },
+                    logLevel: VSLogLevel.NONE,
+                });
+            });
+
+            async function seedPostWithTag() {
+                const john = await seedUser({ name: "John" });
+                const post = await prisma.post.create({
+                    data: { title: "a", authorId: john.id, tags: { create: { name: "ts" } } },
+                });
+
+                return { john, post };
+            }
+
+            it("should save a record loaded with nested relations, writing the related record but not its relations", async () => {
+                const { john, post } = await seedPostWithTag();
+                const loaded = (await usersWithFk.findOne({ id: john.id }, { relations: { posts: { tags: true } } }))!;
+                loaded.name = "Johnny";
+                loaded.posts![0]!.title = "b";
+                loaded.posts![0]!.tags![0]!.name = "Never persisted";
+
+                await usersWithFk.save(loaded);
+
+                await expect(
+                    prisma.user.findUnique({ where: { id: john.id }, include: { posts: { include: { tags: true } } } }),
+                ).resolves.toMatchObject({
+                    name: "Johnny",
+                    posts: [{ id: post.id, title: "b", tags: [{ name: "ts" }] }],
+                });
+            });
+
+            it("should save a record loaded with a circular relation", async () => {
+                const { john } = await seedPostWithTag();
+                const loaded = (await usersWithFk.findOne(
+                    { id: john.id },
+                    { relations: { posts: { author: true } } },
+                ))!;
+                loaded.name = "Johnny";
+
+                await usersWithFk.saveMany([loaded]);
+
+                await expect(prisma.user.findUnique({ where: { id: john.id } })).resolves.toMatchObject({
+                    name: "Johnny",
+                });
+            });
+        });
+
         describe("a relation that is not configured", () => {
             it("should save an owner record loaded with its relation, keeping its pk, when the relation is not configured", async () => {
                 const { john, address } = await seedOwnedAddressWithUser();

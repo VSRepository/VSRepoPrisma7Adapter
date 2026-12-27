@@ -25,6 +25,21 @@ function splitByPk(items: PlainObject[], pk: string): { withPk: PlainObject[]; w
     return { withPk, withoutPk };
 }
 
+/**
+ * Keeps only the `knownKeys` of a related object, adding to `dropped` the names of the fields left out (typically the
+ * relations it was loaded with, which Prisma would reject inside the nested write).
+ */
+function pickKnownKeys(item: PlainObject, knownKeys: ReadonlySet<string>, dropped: Set<string>): PlainObject {
+    const picked: PlainObject = {};
+
+    for (const [key, value] of Object.entries(item)) {
+        if (knownKeys.has(key)) picked[key] = value;
+        else if (value !== undefined) dropped.add(key);
+    }
+
+    return picked;
+}
+
 const DEFAULT_TO_ONE_FK_HERE_STRATEGY = "connect";
 const DEFAULT_TO_ONE_FK_THERE_STRATEGY = "connectOrCreate";
 /** `Relation.onUpdate` of a to-many relation when the config doesn't set one. */
@@ -137,6 +152,11 @@ function parseToManyRelation(
     };
 }
 
+/**
+ * @param relationKeys Scalar fields of the related model, by relation name. The related objects of a relation that
+ * isn't in it are not filtered.
+ * @param onNestedDrop Called with the fields left out of the related objects of a relation, when there are any.
+ */
 export function parsePrismaWriteData<T>(
     obj: PlainObject,
     pkName: string,
@@ -144,6 +164,8 @@ export function parsePrismaWriteData<T>(
     relations?: AdapterRelations<T>,
     omitPkInUpdate = false,
     allowOmitPkWhenNeeded = false,
+    relationKeys?: ReadonlyMap<string, ReadonlySet<string>>,
+    onNestedDrop?: (relationName: string, fields: string[]) => void,
 ): PrismaWriteData {
     let create: PlainObject = {};
     let update: PlainObject = {};
@@ -152,7 +174,9 @@ export function parsePrismaWriteData<T>(
     const fkHereRelations: string[] = [];
     const keysToOmit: string[] = [];
 
-    for (const [key, field] of Object.entries(obj)) {
+    for (const [key, rawField] of Object.entries(obj)) {
+        let field = rawField;
+
         if (field === undefined || !knownKeys.has(key)) continue;
 
         const relation = (relations as PlainObject | undefined)?.[key] as Relation | undefined;
@@ -161,6 +185,18 @@ export function parsePrismaWriteData<T>(
             create[key] = field;
             if (!omitPkInUpdate || key !== pkName) update[key] = field;
             continue;
+        }
+
+        const nestedKeys = relationKeys?.get(key);
+
+        if (nestedKeys && field !== null) {
+            const dropped = new Set<string>();
+
+            field = Array.isArray(field)
+                ? field.map(item => pickKnownKeys(item, nestedKeys, dropped))
+                : pickKnownKeys(field, nestedKeys, dropped);
+
+            if (dropped.size) onNestedDrop?.(key, [...dropped]);
         }
 
         if (relation.mode === "oto" || relation.mode === "mto") {
