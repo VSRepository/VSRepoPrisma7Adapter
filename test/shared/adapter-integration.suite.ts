@@ -358,6 +358,16 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 expect(rows.map(r => r.name)).toEqual(["C", "B", "A"]);
             });
 
+            it("should order by several fields of the same object", async () => {
+                await seedUser({ name: "B", email: "b1@mail.com", balance: 1 });
+                await seedUser({ name: "A", email: "a2@mail.com", balance: 1 });
+                await seedUser({ name: "C", email: "c3@mail.com", balance: 0 });
+
+                const rows = await users.findMany({}, { order: { balance: "asc", name: "desc" } });
+
+                expect(rows.map(r => r.name)).toEqual(["C", "B", "A"]);
+            });
+
             it("should include relations", async () => {
                 const john = await seedUser({
                     name: "John",
@@ -427,6 +437,23 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 );
 
                 expect(titles(found!.posts)).toEqual(["e", "d", "c", "b", "a"]);
+            });
+
+            it("should order the loaded to-many relation by several fields of the same object", async () => {
+                const john = await seedUser({ name: "John" });
+                await seedPost(john.id, { title: "b", content: "1" });
+                await seedPost(john.id, { title: "a", content: "1" });
+                await seedPost(john.id, { title: "c", content: "0" });
+
+                const found = await users.findOne(
+                    { id: john.id },
+                    {
+                        relations: { posts: true },
+                        relationsOptions: { posts: { order: { content: "asc", title: "desc" } } },
+                    },
+                );
+
+                expect(titles(found!.posts)).toEqual(["c", "b", "a"]);
             });
 
             it("should paginate the loaded to-many relation", async () => {

@@ -1,25 +1,17 @@
-import { Ordering, SortDirection } from "vsrepo";
+import { Ordering } from "vsrepo";
 import { PlainObject } from "../types/plain-object.type.js";
 import { isPlainObject } from "../validators/is-plain-object.validator.js";
 
-function isSortDirection(value: unknown): value is SortDirection {
-    return value === "asc" || value === "desc" || value === "ASC" || value === "DESC";
-}
+function parseOrderByFields(order: PlainObject): PlainObject[] {
+    return Object.entries(order).flatMap(([key, value]): PlainObject[] => {
+        if (value === undefined) return [];
+        if (typeof value === "string") return [{ [key]: value.toLowerCase() }];
+        if (!isPlainObject(value)) return [{ [key]: value }];
 
-function parseOrderByField(order: PlainObject): PlainObject {
-    const result: PlainObject = {};
+        const nested = parseOrderByFields(value);
 
-    for (const [key, value] of Object.entries(order)) {
-        if (value === undefined) continue;
-
-        result[key] = isSortDirection(value)
-            ? value.toLowerCase()
-            : isPlainObject(value)
-              ? parseOrderByField(value)
-              : value;
-    }
-
-    return result;
+        return nested.length ? nested.map(field => ({ [key]: field })) : [{ [key]: {} }];
+    });
 }
 
 /**
@@ -29,5 +21,9 @@ function parseOrderByField(order: PlainObject): PlainObject {
 export function parsePrismaOrderBy<T>(order: Ordering<T> | undefined): PlainObject | PlainObject[] | undefined {
     if (!order) return;
 
-    return Array.isArray(order) ? order.map(o => parseOrderByField(o)) : parseOrderByField(order);
+    if (Array.isArray(order)) return order.flatMap(o => parseOrderByFields(o));
+
+    const fields = parseOrderByFields(order);
+
+    return fields.length > 1 ? fields : (fields[0] ?? {});
 }

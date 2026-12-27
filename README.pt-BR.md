@@ -203,6 +203,21 @@ O que enviar `null` pra uma relation to-one faz no update:
 - **`"disconnect"`** (default) — desanexa o registro relacionado e o mantém. O Prisma rejeita quando a relation é obrigatória.
 - **`"delete"`** — apaga o registro relacionado. Existe pra `oto` e `mto`, e é sempre opt-in. Cuidado num `mto`: o relacionado é compartilhado com outras linhas, então apagar afeta todas elas, e o Prisma rejeita a escrita enquanto outras linhas ainda o referenciam (a menos que a FK tenha uma ação referencial como `onDelete: Cascade`).
 
+**Limitação conhecida: `null` numa relation que já está vazia.** O `null` sempre vira um `disconnect` ou um `delete`, conforme o `onDisconnect`, e o Prisma pode falhar quando não há nenhum registro relacionado: com `"delete"`, em qualquer relation to-one (`NOT_FOUND`), e com `"disconnect"`, quando a FK fica na entidade relacionada e é obrigatória (`CONSTRAINT_VIOLATION`). Isso acontece ao salvar um registro carregado com uma relation vazia. Para contornar, troque o `null` por `undefined`, que deixa a relation fora da escrita:
+
+```typescript
+const user = await userRepository.findOne({ id: 1 }, { relations: { address: true } }); // address: null
+
+user.balance = 9;
+user.address ??= undefined;
+
+await userRepository.save(user);
+
+user.address ??= null; // opcional, volta para null
+```
+
+Só faça isso quando não quiser desanexar nem apagar o relacionado.
+
 #### Deixando uma relation fora das escritas
 
 Uma relation que **não tem entrada** em `relations` fica fora de toda escrita (`create`, `update`, `save`...): o objeto (ou array) é simplesmente descartado. Serve pra uma relation que você **carrega** mas não quer **persistir** por essa entidade — basta não configurá-la.

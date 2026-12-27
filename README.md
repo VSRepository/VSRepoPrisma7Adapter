@@ -203,6 +203,21 @@ What sending `null` to a to-one relation does on update:
 - **`"disconnect"`** (default) — detaches the related record and keeps it. Prisma rejects it when the relation is required.
 - **`"delete"`** — deletes the related record. Available for `oto` and `mto`, and always opt-in. Be careful on an `mto`: the related record is shared with other rows, so deleting it affects all of them, and Prisma rejects the write while other rows still reference it (unless the FK has a referential action such as `onDelete: Cascade`).
 
+**Known limitation: `null` on a relation that is already empty.** `null` always becomes a `disconnect` or a `delete`, depending on `onDisconnect`, and Prisma can fail when there is no related record: with `"delete"`, on any to-one relation (`NOT_FOUND`), and with `"disconnect"`, when the FK is in the related entity and is required (`CONSTRAINT_VIOLATION`). This happens when you save a record loaded with an empty relation. To work around it, replace the `null` with `undefined`, which leaves the relation out of the write:
+
+```typescript
+const user = await userRepository.findOne({ id: 1 }, { relations: { address: true } }); // address: null
+
+user.balance = 9;
+user.address ??= undefined;
+
+await userRepository.save(user);
+
+user.address ??= null; // optional, back to null
+```
+
+Only do this when you don't want to detach or delete the related record.
+
 #### Leaving a relation out of writes
 
 A relation that has **no entry** in `relations` is left out of every write (`create`, `update`, `save`...): the object (or array) is simply dropped. It is useful for a relation you **load** but don't want to **persist** through this entity — just don't configure it.

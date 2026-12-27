@@ -6,6 +6,18 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- `order` with more than one field in the same object, such as `{ name: "asc", balance: "desc" }`, now sorts by all of them, in the order of the keys, instead of throwing `INVALID_DATA`. This also applies to the fields of a relation and to the `order` of `relationsOptions`
+
+## [Unreleased] (Português)
+
+### Corrigido
+
+- `order` com mais de um campo no mesmo objeto, como `{ name: "asc", balance: "desc" }`, agora ordena por todos eles, na ordem das chaves, em vez de lançar `INVALID_DATA`. Isso também vale para os campos de uma relation e para o `order` do `relationsOptions`
+
 ## [2.0.0-dev.11] - 2026-12-26
 
 ### Added
