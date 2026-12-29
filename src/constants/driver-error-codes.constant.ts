@@ -8,6 +8,7 @@ import { AdapterErrorCode } from "vsrepo";
  */
 export const DRIVER_ERROR_KIND_MAP: ReadonlyMap<string, AdapterErrorCode> = new Map([
     ["AuthenticationFailed", AdapterErrorCode.INVALID_CREDENTIALS],
+    ["CheckConstraintViolation", AdapterErrorCode.CHECK_VIOLATION],
     ["ColumnNotFound", AdapterErrorCode.TABLE_OR_COLUMN_NOT_FOUND],
     ["ConnectionClosed", AdapterErrorCode.CONNECTION_CLOSED],
     ["DatabaseAccessDenied", AdapterErrorCode.ACCESS_DENIED],

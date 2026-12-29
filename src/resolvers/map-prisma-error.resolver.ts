@@ -26,7 +26,7 @@ const KNOWN_REQUEST_ERROR_CODE_MAP: Record<string, AdapterErrorCode> = {
     P2001: AdapterErrorCode.NOT_FOUND,
     P2002: AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION,
     P2003: AdapterErrorCode.FOREIGN_KEY_VIOLATION,
-    P2004: AdapterErrorCode.CONSTRAINT_VIOLATION,
+    P2004: AdapterErrorCode.CHECK_VIOLATION,
     P2005: AdapterErrorCode.CONVERSION_ERROR,
     P2006: AdapterErrorCode.INVALID_DATA,
     P2007: AdapterErrorCode.INVALID_DATA,

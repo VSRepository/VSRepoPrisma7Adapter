@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
 - The types now accept a Prisma Client created with `$extends`
 - A transaction refused by the database in the `COMMIT`, such as a `SERIALIZABLE` conflict on PostgreSQL, now throws a `VSRepoAdapterError` with `TRANSACTION_CONFLICT`. Before, the raw error of the driver was thrown, so a retry based on the code never ran
 - `query()` now reports what the database refused, such as `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` or `TABLE_OR_COLUMN_NOT_FOUND`, instead of `INVALID_QUERY` for every failure. `INVALID_QUERY` is now used when no other code applies, such as in a syntax error
-- A `CHECK` violation is now `CHECK_VIOLATION`, instead of `UNKNOWN` or, on SQL Server, `FOREIGN_KEY_VIOLATION`
+- A `CHECK` violation is now `CHECK_VIOLATION`, instead of `UNKNOWN` or, on SQL Server, `FOREIGN_KEY_VIOLATION`. This includes the `P2004` that Prisma 7.11 will use for it, which was mapped to `CONSTRAINT_VIOLATION`
 - Connection, credentials, timeout and lock errors that came as `UNKNOWN`, mostly on MySQL and SQL Server, now have their own code
 - Saving a record loaded with a relation whose FK is also the primary key of the related entity (`pk` and `fkThere` with the same field) no longer fails. The related record is now found by it, instead of being taken for a new one. In a to-many relation with `onUpdate: "set"`, it is also no longer deleted and created again
 - `createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` now leave out the relations that aren't configured and the fields that the model doesn't have, like the other write methods, instead of failing
@@ -46,7 +46,7 @@ All notable changes to this project will be documented in this file.
 - Os tipos agora aceitam um Prisma Client criado com `$extends`
 - Uma transaction recusada pelo banco no `COMMIT`, como um conflito de `SERIALIZABLE` no PostgreSQL, agora lança um `VSRepoAdapterError` com `TRANSACTION_CONFLICT`. Antes, o erro cru do driver era lançado, então um retry baseado no código nunca rodava
 - O `query()` agora informa o que o banco recusou, como `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` ou `TABLE_OR_COLUMN_NOT_FOUND`, em vez de `INVALID_QUERY` para toda falha. O `INVALID_QUERY` agora é usado quando nenhum outro código se aplica, como num erro de sintaxe
-- Uma violação de `CHECK` agora é `CHECK_VIOLATION`, em vez de `UNKNOWN` ou, no SQL Server, `FOREIGN_KEY_VIOLATION`
+- Uma violação de `CHECK` agora é `CHECK_VIOLATION`, em vez de `UNKNOWN` ou, no SQL Server, `FOREIGN_KEY_VIOLATION`. Isso inclui o `P2004` que o Prisma 7.11 vai usar para ela, que era mapeado para `CONSTRAINT_VIOLATION`
 - Erros de conexão, credenciais, timeout e lock que vinham como `UNKNOWN`, principalmente no MySQL e no SQL Server, agora têm um código próprio
 - Salvar um registro carregado com uma relation cuja FK também é a primary key da entidade relacionada (`pk` e `fkThere` com o mesmo campo) não falha mais. O relacionado agora é encontrado por ela, em vez de ser tratado como novo. Numa relation to-many com `onUpdate: "set"`, ele também não é mais apagado e criado de novo
 - `createMany`, `createManyReturning`, `updateMany` e `updateManyReturning` agora descartam as relations que não estão configuradas e os campos que o model não tem, como os outros métodos de escrita, em vez de falhar

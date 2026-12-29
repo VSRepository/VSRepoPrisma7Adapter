@@ -41,6 +41,7 @@ describe("mapPrismaError", () => {
         ["P1003", AdapterErrorCode.CONNECTION_FAILED],
         ["P1018", AdapterErrorCode.TRANSACTION_CLOSED],
         ["P2003", AdapterErrorCode.FOREIGN_KEY_VIOLATION],
+        ["P2004", AdapterErrorCode.CHECK_VIOLATION],
         ["P2010", AdapterErrorCode.INVALID_QUERY],
         ["P2029", AdapterErrorCode.INVALID_QUERY],
         ["P2039", AdapterErrorCode.UNKNOWN],
@@ -57,6 +58,7 @@ describe("mapPrismaError", () => {
         it.each([
             ["UniqueConstraintViolation", AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION],
             ["ForeignKeyConstraintViolation", AdapterErrorCode.FOREIGN_KEY_VIOLATION],
+            ["CheckConstraintViolation", AdapterErrorCode.CHECK_VIOLATION],
             ["NullConstraintViolation", AdapterErrorCode.NOT_NULL_VIOLATION],
             ["TableDoesNotExist", AdapterErrorCode.TABLE_OR_COLUMN_NOT_FOUND],
             ["TransactionWriteConflict", AdapterErrorCode.TRANSACTION_CONFLICT],
