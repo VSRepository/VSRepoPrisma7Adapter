@@ -189,6 +189,8 @@ function connectScalarFks(
  * @param relationKeys Scalar fields of the related model, by relation name. The related objects of a relation that
  * isn't in it are not filtered.
  * @param onNestedDrop Called with the fields left out of the related objects of a relation, when there are any.
+ * @param pkCanBeAutoincrement Whether the type of the primary key allows an autoincrement (see `canBeAutoincrement`).
+ * When it doesn't, Prisma takes the primary key next to an `fkHere` relation, so it is neither refused nor left out.
  */
 export function parsePrismaWriteData<T>(
     obj: PlainObject,
@@ -199,6 +201,7 @@ export function parsePrismaWriteData<T>(
     allowOmitPkWhenNeeded = false,
     relationKeys?: ReadonlyMap<string, ReadonlySet<string>>,
     onNestedDrop?: (relationName: string, fields: string[]) => void,
+    pkCanBeAutoincrement = true,
 ): PrismaWriteData {
     let create: PlainObject = {};
     let update: PlainObject = {};
@@ -252,14 +255,17 @@ export function parsePrismaWriteData<T>(
     }
 
     if (fkHereRelations.length) {
-        if (obj[pkName] !== undefined) {
+        // A primary key that is also the FK of a relation is refused next to the object of any of them, whatever its type
+        const pkIsFk = Object.values(relations as PlainObject).some(relation => relation?.fkHere === pkName);
+
+        if (obj[pkName] !== undefined && (pkCanBeAutoincrement || pkIsFk)) {
             if (!allowOmitPkWhenNeeded) {
                 const fields = fkHereRelations.map(name => `'${name}'`).join(", ");
 
                 throw new VSRepoAdapterError(
                     `Cannot send the primary key '${pkName}' together with the relation field(s) ${fields}: ` +
-                        `they hold their foreign key in this same entity, and Prisma rejects the primary key ` +
-                        `in a nested write of that kind ("Unknown argument"). ` +
+                        `they hold their foreign key in this same entity, and Prisma rejects an autoincrement primary key, ` +
+                        `or one that is also a foreign key, in a nested write of that kind ("Unknown argument"). ` +
                         `Either remove '${pkName}' from the payload, or set 'allowOmitPk: true' (in the adapter ` +
                         `config, or globally through 'setGlobalConfig') so the adapter drops it. Note that, with ` +
                         `'allowOmitPk', a record that doesn't exist yet is created with a database-generated ` +

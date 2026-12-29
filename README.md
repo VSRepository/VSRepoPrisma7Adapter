@@ -308,14 +308,19 @@ await productRepository.save(product); // supplierId: 7 becomes supplier: { conn
 
 `allowOmitPk` is an adapter option (it can also be set in the [global config](#global-config)), but it only matters for relations configured with `fkHere`.
 
-**The problem.** Take an `Address` loaded together with its `user` (`relations: { user: true }`) and sent back to `save`. The payload has the primary key (`id`) **and** a relation that holds its FK in the entity itself. Once the relation object is there, Prisma won't take the scalar FK nor the primary key (`Unknown argument 'id'`), so the adapter can't send everything.
+**The problem.** Take an `Address` loaded together with its `user` (`relations: { user: true }`) and sent back to `save`. The payload has the primary key (`id`) **and** a relation that holds its FK in the entity itself. Once the relation object is there, Prisma won't take the scalar FK nor an autoincrement primary key (`Unknown argument 'id'`), so the adapter can't send everything.
 
-**What the adapter does:**
+**Which primary keys are affected.** Only these two; one of any other type, such as `String` (with or without `uuid()`/`cuid()`), is always sent, and `allowOmitPk` changes nothing for it:
+
+- **`Int` or `BigInt`**, even when your application assigns the ids: Prisma doesn't tell at runtime whether the field has `autoincrement()`, only its type.
+- **A primary key that is also the FK of a relation** (its `fkHere`). Configure that relation: otherwise the adapter sends the primary key, and Prisma rejects it.
+
+**What the adapter does with them:**
 
 - **`allowOmitPk: false`** (default) — throws a `VSRepoAdapterError` (`INVALID_DATA`) **before** touching the database, explaining what to do. Payloads without a primary key (e.g. a plain `create`), or without the relation object, are not affected.
 - **`allowOmitPk: true`** — drops the primary key from `create` and `update`. Records that already exist are still found through `where: { id }`, so **updates work normally**. The catch is the `create` branch of `save`: if the record doesn't exist yet, it is created with a **database-generated primary key, not the one you sent**.
 
-**When to turn it on.** Only if you really need it, and only if it's not your application that manages the ids — i.e. the database generates them (`autoincrement`, `uuid()`/`cuid()` defaults, sequences...). If your application assigns the ids, keep it **off**: a record that doesn't exist would silently be stored under a different id.
+**When to turn it on.** Only if you really need it, and only if it's not your application that manages the ids — i.e. the database generates them (`autoincrement`, sequences...). If your application assigns the ids, keep it **off**: a record that doesn't exist would be stored under a different id.
 
 **Ways around it, without `allowOmitPk`:**
 

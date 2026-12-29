@@ -664,6 +664,35 @@ describe("VSRepoPrisma7Adapter", () => {
                 });
             });
 
+            it("should send a pk whose type doesn't allow an autoincrement, without allowOmitPk", async () => {
+                const user = createDelegate();
+                user.fields = { ...user.fields, id: { typeName: "String" } } as any;
+                user.upsert!.mockResolvedValue({});
+                const { adapter } = setup({ relations: ownerRelationsConfig }, { user });
+
+                await adapter.save(payload);
+
+                expect(user.upsert).toHaveBeenCalledWith({
+                    where: { id: "1" },
+                    create: expect.objectContaining({ id: "1", name: "John" }),
+                    update: { name: "John", address: { connect: { id: "10" } } },
+                });
+            });
+
+            it("should leave the pk out of the update only when it repeats the one of the where", async () => {
+                const user = createDelegate();
+                user.fields = { ...user.fields, id: { typeName: "String" } } as any;
+                user.update!.mockResolvedValue({});
+                const { adapter } = setup({ relations: ownerRelationsConfig }, { user });
+
+                await adapter.update({ id: "1" }, payload);
+                await adapter.update({ id: "2" }, payload);
+
+                const data = user.update!.mock.calls.map(([arg]) => arg.data);
+                expect(data[0]).toEqual({ name: "John", address: { connect: { id: "10" } } });
+                expect(data[1]).toEqual({ id: "1", name: "John", address: { connect: { id: "10" } } });
+            });
+
             it("should use allowOmitPk from the global config when the adapter config doesn't set it", async () => {
                 VSRepoPrisma7Adapter.setGlobalConfig({ allowOmitPk: true });
                 const { adapter, user } = setup({ relations: ownerRelationsConfig });

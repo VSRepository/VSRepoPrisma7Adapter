@@ -1074,6 +1074,45 @@ describe("parsePrismaWriteData", () => {
                 expect(result.create.user.connectOrCreate.create).toHaveProperty("id", "1");
             });
 
+            describe("when its type doesn't allow an autoincrement", () => {
+                const parseTyped = (obj: object, relationsConfig = config, allowOmitPk = false, pkName = "id") =>
+                    parsePrismaWriteData(
+                        obj,
+                        pkName,
+                        new Set(["id", "street", "userId", "user", "groupId", "group"]),
+                        relationsConfig,
+                        false,
+                        allowOmitPk,
+                        undefined,
+                        undefined,
+                        false,
+                    );
+
+                it.each([false, true])("should send the pk next to the relation (allowOmitPk: %s)", allowOmitPk => {
+                    expect(parseTyped(payload, config, allowOmitPk)).toEqual({
+                        create: {
+                            id: "114",
+                            street: "Rua A",
+                            user: { connectOrCreate: { where: { id: "1" }, create: { id: "1", ...user } } },
+                        },
+                        update: { id: "114", street: "Rua A", user: { connect: { id: "1" } } },
+                    });
+                });
+
+                it("should still refuse, or drop, a pk that is the FK of a relation", () => {
+                    const shared = relations({ user: ownerRel("userId"), group: ownerRel("groupId") });
+                    const obj = { groupId: "2", street: "Rua A", user };
+
+                    expect(() => parseTyped(obj, shared, false, "groupId")).toThrow(
+                        expect.objectContaining({ code: AdapterErrorCode.INVALID_DATA }),
+                    );
+                    expect(parseTyped(obj, shared, true, "groupId").update).toEqual({
+                        street: "Rua A",
+                        user: { create: user },
+                    });
+                });
+            });
+
             it("should not mutate the original payload", () => {
                 const original = { ...payload };
 

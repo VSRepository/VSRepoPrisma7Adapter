@@ -308,14 +308,19 @@ O `fkHere` tem mais uma consequência, pra primary key — leia a próxima seç�
 
 `allowOmitPk` é uma opção do adapter (também dá pra definir na [config global](#config-global)), mas só importa pra relations configuradas com `fkHere`.
 
-**O problema.** Pegue um `Address` carregado junto com o `user` (`relations: { user: true }`) e enviado de volta pro `save`. O payload tem a primary key (`id`) **e** uma relation que guarda a FK na própria entidade. Com o objeto de relation presente, o Prisma não aceita nem a FK escalar nem a primary key (`Unknown argument 'id'`), então o adapter não consegue enviar tudo.
+**O problema.** Pegue um `Address` carregado junto com o `user` (`relations: { user: true }`) e enviado de volta pro `save`. O payload tem a primary key (`id`) **e** uma relation que guarda a FK na própria entidade. Com o objeto de relation presente, o Prisma não aceita nem a FK escalar nem uma primary key autoincrement (`Unknown argument 'id'`), então o adapter não consegue enviar tudo.
 
-**O que o adapter faz:**
+**Quais primary keys são afetadas.** Só estas duas; uma de qualquer outro tipo, como `String` (com ou sem `uuid()`/`cuid()`), é sempre enviada, e o `allowOmitPk` não muda nada pra ela:
+
+- **`Int` ou `BigInt`**, mesmo quando é a aplicação que define os ids: o Prisma não informa em runtime se o campo tem `autoincrement()`, só o tipo dele.
+- **Uma primary key que também é a FK de uma relation** (o `fkHere` dela). Configure essa relation: sem isso, o adapter envia a primary key, e o Prisma a rejeita.
+
+**O que o adapter faz com elas:**
 
 - **`allowOmitPk: false`** (default) — lança um `VSRepoAdapterError` (`INVALID_DATA`) **antes** de tocar no banco, explicando o que fazer. Payloads sem primary key (um `create` simples, por exemplo) ou sem o objeto de relation não são afetados.
 - **`allowOmitPk: true`** — remove a primary key do `create` e do `update`. Registros que já existem continuam sendo achados pelo `where: { id }`, então **os updates funcionam normalmente**. O porém é o ramo `create` do `save`: se o registro ainda não existe, ele é criado com uma **primary key gerada pelo banco, e não a que você enviou**.
 
-**Quando ativar.** Só se for realmente necessário, e só se não for a sua aplicação que gerencia os ids — ou seja, o banco os gera (`autoincrement`, defaults `uuid()`/`cuid()`, sequences...). Se a aplicação atribui os ids, mantenha **desativado**: um registro que não existe seria gravado, sem aviso, com outro id.
+**Quando ativar.** Só se for realmente necessário, e só se não for a sua aplicação que gerencia os ids — ou seja, o banco os gera (`autoincrement`, sequences...). Se a aplicação atribui os ids, mantenha **desativado**: um registro que não existe seria gravado com outro id.
 
 **Formas de contornar, sem `allowOmitPk`:**
 

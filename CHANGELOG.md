@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - A scalar field with a name such as `constructor` or `toString` is no longer taken for a relation in the writes
 - `findOne` and `findOneOrThrow` now ignore `pagination.limit`, which failed with any value other than `1` and `-1`. With `-1`, they return the first record instead of the last one: to read the last, invert the `order`
 - A payload with the object of a relation and the scalar FK of another one, such as `{ category: {...}, supplierId: 7 }`, no longer fails when both relations are configured with `fkHere`. The FK is sent as a `connect`, or as a `disconnect` when it is `null`. This is what a record loaded with only one of its relations looks like when it is saved
+- A primary key that isn't an `Int` or a `BigInt`, such as a `String` with or without `uuid()`, is now sent together with an `fkHere` relation, since Prisma only refuses an autoincrement one. Before, the write threw `INVALID_DATA`. With `allowOmitPk: true`, the primary key was dropped: `save` failed when it had no default, and otherwise stored a record that didn't exist yet under another id. `allowOmitPk` no longer changes anything for these primary keys, unless they are also the `fkHere` of a relation
 
 ### Changed
 
@@ -52,6 +53,7 @@ All notable changes to this project will be documented in this file.
 - Um campo escalar com um nome como `constructor` ou `toString` não é mais tratado como relation nas escritas
 - `findOne` e `findOneOrThrow` agora ignoram o `pagination.limit`, que falhava com qualquer valor diferente de `1` e `-1`. Com `-1`, eles retornam o primeiro registro em vez do último: para ler o último, inverta o `order`
 - Um payload com o objeto de uma relation e a FK escalar de outra, como `{ category: {...}, supplierId: 7 }`, não falha mais quando as duas relations estão configuradas com `fkHere`. A FK é enviada como um `connect`, ou como um `disconnect` quando é `null`. É assim que fica um registro carregado com só uma das relations quando ele é salvo
+- Uma primary key que não é `Int` nem `BigInt`, como uma `String` com ou sem `uuid()`, agora é enviada junto de uma relation com `fkHere`, já que o Prisma só recusa uma autoincrement. Antes, a escrita lançava `INVALID_DATA`. Com `allowOmitPk: true`, a primary key era removida: o `save` falhava quando ela não tinha default e, quando tinha, gravava com outro id um registro que ainda não existia. O `allowOmitPk` não muda mais nada pra essas primary keys, a menos que elas também sejam o `fkHere` de uma relation
 
 ### Alterado
 

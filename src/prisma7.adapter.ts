@@ -33,7 +33,7 @@ import { parsePrismaWriteData } from "./parsers/data.parser.js";
 import { mapPrismaError } from "./resolvers/map-prisma-error.resolver.js";
 import { resolveProvider } from "./resolvers/resolve-provider.resolver.js";
 import { validatePrismaClient } from "./validators/validate-prisma-client.validator.js";
-import { describePrismaEntityFields, resolvePrismaModelName } from "./utils/entity-fields.util.js";
+import { canBeAutoincrement, describePrismaEntityFields, resolvePrismaModelName } from "./utils/entity-fields.util.js";
 import { AdapterRelations } from "./types/adapter-relations.type.js";
 import { Prisma7AdapterConfig } from "./types/adapter-config.type.js";
 import { PrismaProvider } from "./types/prisma-provider.type.js";
@@ -62,6 +62,9 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
     private readonly provider: PrismaProvider;
     /** Whether the primary key may be dropped from a write payload when Prisma can't take it. */
     private readonly allowOmitPk?: boolean;
+
+    /** Whether Prisma may refuse the primary key next to an `fkHere` relation (see `canBeAutoincrement`). */
+    private readonly pkCanBeAutoincrement: boolean;
 
     private readonly escapeLikeWildcards: boolean;
 
@@ -100,6 +103,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
             `<${(this.prisma as any)[this.modelName].$name}>` + this.constructor.name + "Logger",
         );
         this.allowOmitPk = config.allowOmitPk ?? globalConfig.allowOmitPk;
+        this.pkCanBeAutoincrement = canBeAutoincrement(prisma, this.modelName, this.pkName);
         this.escapeLikeWildcards = config.escapeLikeWildcards ?? globalConfig.escapeLikeWildcards ?? false;
         this.assertLikeEscapeSupported();
 
@@ -503,6 +507,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
             this.relationKeys,
             (relationName, fields) =>
                 this.logger.logDebug(`Fields left out of the nested write of '${relationName}':`, fields),
+            this.pkCanBeAutoincrement,
         );
     }
 

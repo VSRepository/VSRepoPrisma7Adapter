@@ -43,6 +43,22 @@ export function resolvePrismaModelName(prisma: unknown, modelName: string): stri
     return Object.keys(models).find(key => key.toLowerCase() === lower) ?? name;
 }
 
+/** Only these types take an `autoincrement()` or a `sequence()` in the Prisma schema. */
+const AUTOINCREMENT_TYPES: ReadonlySet<unknown> = new Set(["Int", "BigInt"]);
+
+/**
+ * Whether the type of a field allows an autoincrement. Prisma Client doesn't tell at runtime if the field has one, only
+ * its type (`delegate.fields[field].typeName`), so this is `true` for any integer, and also when the type isn't known.
+ */
+export function canBeAutoincrement(prisma: unknown, modelName: string, field: string): boolean {
+    const { fields } = (prisma as Record<string, { fields: Record<string, { typeName?: unknown } | undefined> }>)[
+        modelName
+    ]!;
+    const typeName = fields[field]?.typeName;
+
+    return typeof typeName !== "string" || AUTOINCREMENT_TYPES.has(typeName);
+}
+
 /** The part of the constructor's `relations` config (`AdapterRelations`) that tells the cardinality. */
 type ConfiguredRelations = Readonly<Record<string, { mode?: string } | undefined>>;
 

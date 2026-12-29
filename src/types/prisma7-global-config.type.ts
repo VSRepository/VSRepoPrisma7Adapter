@@ -28,8 +28,12 @@ export type Prisma7GlobalConfig = {
      * Whether adapters may drop the primary key from a write payload when it
      * cannot be sent. This happens when the payload has a relation that holds
      * its foreign key in the same entity (`fkHere`, e.g. `Address.user`):
-     * Prisma does not accept the primary key in that kind of nested write.
-     * When disabled, such a payload throws `INVALID_DATA`.
+     * Prisma does not accept an autoincrement primary key in that kind of
+     * nested write. When disabled, such a payload throws `INVALID_DATA`.
+     *
+     * It only applies to an `Int` or `BigInt` primary key (the adapter can't
+     * tell if it is an autoincrement one), or to one that is also the `fkHere`
+     * of a relation. One of any other type, such as `String`, is always sent.
      *
      * **Careful:** when enabled, `save` with a primary key that does not exist
      * yet creates the record with a database-generated key, not the one sent.
