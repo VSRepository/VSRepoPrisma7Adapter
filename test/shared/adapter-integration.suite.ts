@@ -5,6 +5,7 @@ import {
     EnableSoftDelete,
     VSLogLevel,
     VSRepoAdapterError,
+    VSRepoIsolationLevel,
     VSRepository,
 } from "vsrepo";
 import type { MethodOptions, SeeMode, VSRepoFieldWhere, VSRepoRelationsConfig, VSRepoWhere } from "vsrepo";
@@ -2745,6 +2746,84 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                     code: AdapterErrorCode.INVALID_DATA,
                 });
             });
+
+            it("should map the errors of a raw query by what the database reports", async () => {
+                const insertAddress = (userId: number) =>
+                    users.query(
+                        `INSERT INTO ${quote("Address")} (${["street", "city", "country", "userId"].map(quote).join(", ")}) VALUES ('s', 'c', 'x', ${userId})`,
+                        { modifying: true },
+                    );
+                const user = await seedUser();
+                await insertAddress(user.id);
+
+                await expect(insertAddress(user.id)).rejects.toMatchObject({
+                    code: AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION,
+                });
+                await expect(insertAddress(987654)).rejects.toMatchObject({
+                    code: AdapterErrorCode.FOREIGN_KEY_VIOLATION,
+                });
+                await expect(users.query("DELETE FROM missing_table", { modifying: true })).rejects.toMatchObject({
+                    code: AdapterErrorCode.TABLE_OR_COLUMN_NOT_FOUND,
+                });
+                await expect(users.query("SELEKT nothing", { modifying: false })).rejects.toMatchObject({
+                    code: AdapterErrorCode.INVALID_QUERY,
+                });
+            });
+
+            it("should map a CHECK violation to CHECK_VIOLATION", async () => {
+                await prisma.$executeRawUnsafe("DROP TABLE IF EXISTS check_test");
+                await prisma.$executeRawUnsafe("CREATE TABLE check_test (amount INT CHECK (amount > 0))");
+
+                try {
+                    await expect(
+                        users.query("INSERT INTO check_test (amount) VALUES (-1)", { modifying: true }),
+                    ).rejects.toMatchObject({ code: AdapterErrorCode.CHECK_VIOLATION });
+                } finally {
+                    await prisma.$executeRawUnsafe("DROP TABLE check_test");
+                }
+            });
+
+            // Only these two let both transactions write and refuse one of them in the COMMIT
+            it.runIf(["postgresql", "cockroachdb"].includes(config.provider))(
+                "should map a serialization conflict to TRANSACTION_CONFLICT",
+                async () => {
+                    /** Resolves only once both transactions got to it. */
+                    const barrier = () => {
+                        let arrived = 0;
+                        let release!: () => void;
+                        const released = new Promise<void>(resolve => (release = resolve));
+
+                        return () => {
+                            if (++arrived === 2) release();
+
+                            return released;
+                        };
+                    };
+                    const bothRead = barrier();
+                    const bothWrote = barrier();
+
+                    const createAfterCounting = (email: string) =>
+                        users.runInTransaction(
+                            async tx => {
+                                await users.count({}, { db: tx });
+                                await bothRead();
+                                await users.create({ email }, { db: tx });
+                                await bothWrote();
+                            },
+                            { isolationLevel: VSRepoIsolationLevel.SERIALIZABLE },
+                        );
+
+                    const results = await Promise.allSettled([
+                        createAfterCounting("a@mail.com"),
+                        createAfterCounting("b@mail.com"),
+                    ]);
+                    const failures = results.filter(result => result.status === "rejected");
+
+                    expect(failures).toHaveLength(1);
+                    expect(failures[0]!.reason).toBeInstanceOf(VSRepoAdapterError);
+                    expect(failures[0]!.reason.code).toBe(AdapterErrorCode.TRANSACTION_CONFLICT);
+                },
+            );
         });
     });
 }

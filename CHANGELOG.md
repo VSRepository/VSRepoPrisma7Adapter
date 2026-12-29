@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - With a Prisma Client created with `$extends`, `saveMany`, `deleteManyReturning` and the other methods that run more than one operation now run in a transaction again. Before, the extended client was mistaken for a transaction client, so when a record of `save([...])` failed, the previous ones stayed in the database
 - A class instance in the `where`, such as `Prisma.DbNull` or a `Uint8Array`, is no longer read as a plain object. Before, `{ meta: { not: Prisma.DbNull } }` or an empty `Uint8Array` became an empty filter, so it matched every record, even in `deleteMany` and `updateMany`. `Prisma.DbNull`, `Prisma.JsonNull` and `Prisma.AnyNull` are also accepted as a direct value, as a shorthand for `equals`
 - The types now accept a Prisma Client created with `$extends`
+- A transaction refused by the database in the `COMMIT`, such as a `SERIALIZABLE` conflict on PostgreSQL, now throws a `VSRepoAdapterError` with `TRANSACTION_CONFLICT`. Before, the raw error of the driver was thrown, so a retry based on the code never ran
+- `query()` now reports what the database refused, such as `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` or `TABLE_OR_COLUMN_NOT_FOUND`, instead of `INVALID_QUERY` for every failure. `INVALID_QUERY` is now used when no other code applies, such as in a syntax error
+- A `CHECK` violation is now `CHECK_VIOLATION`, instead of `UNKNOWN` or, on SQL Server, `FOREIGN_KEY_VIOLATION`
+- Connection, credentials, timeout and lock errors that came as `UNKNOWN`, mostly on MySQL and SQL Server, now have their own code
 
 ### Changed
 
@@ -34,6 +38,10 @@ All notable changes to this project will be documented in this file.
 - Com um Prisma Client criado com `$extends`, `saveMany`, `deleteManyReturning` e os outros métodos que rodam mais de uma operação voltam a rodar em uma transaction. Antes, o client estendido era confundido com um transaction client, então, quando um registro do `save([...])` falhava, os anteriores ficavam gravados
 - Uma instância de classe no `where`, como `Prisma.DbNull` ou um `Uint8Array`, não é mais lida como um objeto comum. Antes, `{ meta: { not: Prisma.DbNull } }` ou um `Uint8Array` vazio viravam um filtro vazio, que batia com todos os registros, até no `deleteMany` e no `updateMany`. `Prisma.DbNull`, `Prisma.JsonNull` e `Prisma.AnyNull` também são aceitos como valor direto, como atalho de `equals`
 - Os tipos agora aceitam um Prisma Client criado com `$extends`
+- Uma transaction recusada pelo banco no `COMMIT`, como um conflito de `SERIALIZABLE` no PostgreSQL, agora lança um `VSRepoAdapterError` com `TRANSACTION_CONFLICT`. Antes, o erro cru do driver era lançado, então um retry baseado no código nunca rodava
+- O `query()` agora informa o que o banco recusou, como `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` ou `TABLE_OR_COLUMN_NOT_FOUND`, em vez de `INVALID_QUERY` para toda falha. O `INVALID_QUERY` agora é usado quando nenhum outro código se aplica, como num erro de sintaxe
+- Uma violação de `CHECK` agora é `CHECK_VIOLATION`, em vez de `UNKNOWN` ou, no SQL Server, `FOREIGN_KEY_VIOLATION`
+- Erros de conexão, credenciais, timeout e lock que vinham como `UNKNOWN`, principalmente no MySQL e no SQL Server, agora têm um código próprio
 
 ### Alterado
 
