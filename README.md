@@ -440,7 +440,7 @@ const mostExpensive = await productRepository.max("price");
 
 ## `createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` don't support nested writes
 
-`createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` (regardless of its value), the adapter throws a `VSRepoAdapterError` naming the offending field.
+`createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` with any value other than `undefined`, the adapter throws a `VSRepoAdapterError` naming the offending field. A relation that isn't configured is left out, as in the other write methods.
 
 > Note on return order: `createManyReturning` doesn't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` it is a single `createManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted rows by primary key, inside a transaction). Either way, don't rely on the order matching the input.
 

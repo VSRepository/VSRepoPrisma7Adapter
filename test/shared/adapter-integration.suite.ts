@@ -2724,6 +2724,39 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
             });
         });
 
+        describe("findOne with pagination.limit", () => {
+            it("should ignore the limit and read the first record", async () => {
+                for (const email of ["a@mail.com", "b@mail.com", "c@mail.com"]) await seedUser({ email });
+
+                const read = (limit: number) => users.findOne({}, { order: { email: "asc" }, pagination: { limit } });
+
+                for (const limit of [2, 0, -1]) {
+                    await expect(read(limit)).resolves.toMatchObject({ email: "a@mail.com" });
+                }
+            });
+        });
+
+        describe("payloads the adapter resolves by itself", () => {
+            it("should leave an unconfigured relation out of createMany and updateMany", async () => {
+                const unconfigured = new VSRepoPrisma7Adapter<UserRow>(prisma, {
+                    modelName: "user",
+                    pkName: "id",
+                    logLevel: VSLogLevel.NONE,
+                });
+                const relation = { posts: [{ title: "ignored" }] } as object;
+
+                await unconfigured.createMany([{ email: "a@mail.com", ...relation }]);
+                await expect(
+                    unconfigured.updateMany({ email: "a@mail.com" }, { balance: 5, ...relation }),
+                ).resolves.toBe(1);
+
+                await expect(prisma.user.findFirst({ include: { posts: true } })).resolves.toMatchObject({
+                    balance: 5,
+                    posts: [],
+                });
+            });
+        });
+
         describe("error mapping", () => {
             it("should map a unique violation to UNIQUE_CONSTRAINT_VIOLATION", async () => {
                 await seedUser({ email: "taken@mail.com" });

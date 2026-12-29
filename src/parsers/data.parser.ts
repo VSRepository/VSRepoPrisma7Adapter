@@ -81,11 +81,12 @@ function parseToOneRelation(
         return disconnectStrategy === "delete" ? { update: { delete: true } } : { update: { disconnect: true } };
     }
 
+    // Read before the FK is left out: both are the same field when the related entity shares the primary key of this one
+    const pkValue = field[relation.pk];
+
     if (relation.fkThere !== undefined) {
         field = omitKey(field, relation.fkThere);
     }
-
-    const pkValue = field[relation.pk];
 
     if (pkValue === undefined) {
         return {
@@ -97,7 +98,8 @@ function parseToOneRelation(
     const where = { [relation.pk]: pkValue };
 
     return {
-        create: { connectOrCreate: { where, create: field } },
+        // With a shared primary key, a record that doesn't exist yet can't have a related one to connect to
+        create: relation.pk === relation.fkThere ? { create: field } : { connectOrCreate: { where, create: field } },
         update: resolveExistingToOneUpdate(updateStrategy, relation.pk, where, field),
     };
 }
@@ -107,16 +109,16 @@ function parseToManyRelation(
     relation: Relation<any, any, "otm" | "mtm">,
 ): { create: PlainObject; update: PlainObject } {
     const updateStrategy = relation.onUpdate ?? DEFAULT_TO_MANY_STRATEGY;
+    const omitFk = (item: PlainObject) => (relation.fkThere === undefined ? item : omitKey(item, relation.fkThere));
 
-    if (relation.fkThere !== undefined) {
-        field = field.map(f => omitKey(f, relation.fkThere!));
-    }
-
-    const { withPk, withoutPk } = splitByPk(field, relation.pk);
+    // Split before the FK is left out: it's the same field as the primary key when it is shared
+    const split = splitByPk(field, relation.pk);
+    const withPk = split.withPk;
+    const withoutPk = split.withoutPk.map(omitFk);
 
     const connectOrCreate = withPk.map(item => ({
         where: { [relation.pk]: item[relation.pk] },
-        create: item,
+        create: omitFk(item),
     }));
 
     const upsert =
@@ -124,11 +126,13 @@ function parseToManyRelation(
             ? undefined
             : withPk.map(item => ({
                   where: { [relation.pk]: item[relation.pk] },
-                  create: item,
-                  update: omitKey(item, relation.pk),
+                  create: omitFk(item),
+                  update: omitKey(omitFk(item), relation.pk),
               }));
 
-    const create = { create: withoutPk, connectOrCreate };
+    // With a shared primary key, a record that doesn't exist yet can't have related ones to connect to
+    const create =
+        relation.pk === relation.fkThere ? { create: field.map(omitFk) } : { create: withoutPk, connectOrCreate };
 
     if (updateStrategy === "add") {
         return {
@@ -179,7 +183,9 @@ export function parsePrismaWriteData<T>(
 
         if (field === undefined || !knownKeys.has(key)) continue;
 
-        const relation = (relations as PlainObject | undefined)?.[key] as Relation | undefined;
+        // `hasOwn`, since a scalar field can have the name of a member of `Object.prototype`, such as `constructor`
+        const relation =
+            relations && Object.hasOwn(relations, key) ? ((relations as PlainObject)[key] as Relation) : undefined;
 
         if (!relation) {
             create[key] = field;

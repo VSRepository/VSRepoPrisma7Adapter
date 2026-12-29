@@ -19,6 +19,10 @@ All notable changes to this project will be documented in this file.
 - `query()` now reports what the database refused, such as `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` or `TABLE_OR_COLUMN_NOT_FOUND`, instead of `INVALID_QUERY` for every failure. `INVALID_QUERY` is now used when no other code applies, such as in a syntax error
 - A `CHECK` violation is now `CHECK_VIOLATION`, instead of `UNKNOWN` or, on SQL Server, `FOREIGN_KEY_VIOLATION`
 - Connection, credentials, timeout and lock errors that came as `UNKNOWN`, mostly on MySQL and SQL Server, now have their own code
+- Saving a record loaded with a relation whose FK is also the primary key of the related entity (`pk` and `fkThere` with the same field) no longer fails. The related record is now found by it, instead of being taken for a new one. In a to-many relation with `onUpdate: "set"`, it is also no longer deleted and created again
+- `createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` now leave out the relations that aren't configured and the fields that the model doesn't have, like the other write methods, instead of failing
+- A scalar field with a name such as `constructor` or `toString` is no longer taken for a relation in the writes
+- `findOne` and `findOneOrThrow` now ignore `pagination.limit`, which failed with any value other than `1` and `-1`. With `-1`, they return the first record instead of the last one: to read the last, invert the `order`
 
 ### Changed
 
@@ -42,6 +46,10 @@ All notable changes to this project will be documented in this file.
 - O `query()` agora informa o que o banco recusou, como `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` ou `TABLE_OR_COLUMN_NOT_FOUND`, em vez de `INVALID_QUERY` para toda falha. O `INVALID_QUERY` agora é usado quando nenhum outro código se aplica, como num erro de sintaxe
 - Uma violação de `CHECK` agora é `CHECK_VIOLATION`, em vez de `UNKNOWN` ou, no SQL Server, `FOREIGN_KEY_VIOLATION`
 - Erros de conexão, credenciais, timeout e lock que vinham como `UNKNOWN`, principalmente no MySQL e no SQL Server, agora têm um código próprio
+- Salvar um registro carregado com uma relation cuja FK também é a primary key da entidade relacionada (`pk` e `fkThere` com o mesmo campo) não falha mais. O relacionado agora é encontrado por ela, em vez de ser tratado como novo. Numa relation to-many com `onUpdate: "set"`, ele também não é mais apagado e criado de novo
+- `createMany`, `createManyReturning`, `updateMany` e `updateManyReturning` agora descartam as relations que não estão configuradas e os campos que o model não tem, como os outros métodos de escrita, em vez de falhar
+- Um campo escalar com um nome como `constructor` ou `toString` não é mais tratado como relation nas escritas
+- `findOne` e `findOneOrThrow` agora ignoram o `pagination.limit`, que falhava com qualquer valor diferente de `1` e `-1`. Com `-1`, eles retornam o primeiro registro em vez do último: para ler o último, inverta o `order`
 
 ### Alterado
 

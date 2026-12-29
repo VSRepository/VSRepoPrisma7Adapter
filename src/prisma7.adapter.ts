@@ -185,6 +185,16 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
         });
     }
 
+    /**
+     * `resolveReadArg` for the methods that read a single record, without `take`: `pagination.limit` has no use
+     * there, and Prisma's `findFirst` rejects most values of it.
+     */
+    private resolveReadOneArg(options: AdapterMethodOptions<T> | undefined): PrismaArgLike {
+        const { take: _take, ...arg } = this.resolveReadArg(options);
+
+        return arg;
+    }
+
     /** Parses a `where` for this adapter's provider (rejecting what the provider cannot run). */
     private parseWhere(where: VSRepoWhere<T> | undefined): PlainObject | undefined {
         return parsePrismaWhere(where, this.provider, this.escapeLikeWildcards);
@@ -239,17 +249,16 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
      * `updateManyReturning`, since those Prisma operations don't support nested
      * writes (scalar fields only). Throws a `VSRepoAdapterError` (code
      * `NOT_SUPPORTED`) instead of silently ignoring the field, when a configured
-     * relation field is present in the payload.
+     * relation field is present in the payload. The other fields that aren't
+     * scalars of the model are left out, as in the other write methods.
      */
     private stripRelationFields(obj: PlainObject): PlainObject {
-        if (!this.relations) return obj;
-
         const data: PlainObject = {};
 
         for (const [key, value] of Object.entries(obj)) {
             if (value === undefined) continue;
 
-            if (key in (this.relations as PlainObject)) {
+            if (this.relations && Object.hasOwn(this.relations, key)) {
                 throw new VSRepoAdapterError(
                     `Field '${key}' is a configured relation, but Prisma's *Many operations don't support nested relation writes.`,
                     AdapterErrorCode.NOT_SUPPORTED,
@@ -257,7 +266,7 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
                 );
             }
 
-            data[key] = value;
+            if (this.knownKeys.has(key)) data[key] = value;
         }
 
         return data;
@@ -499,14 +508,14 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
     /** Fetches a single record matching `where`. */
     async findOne(where?: VSRepoWhere<T>, options?: AdapterMethodOptions<T>): Promise<T | null> {
-        const arg = { ...this.resolveReadArg(options), where: this.parseWhere(where) };
+        const arg = { ...this.resolveReadOneArg(options), where: this.parseWhere(where) };
 
         return this.execMethod(() => this.getPrismaRepository(options?.db).findFirst(arg), "findOne", arg);
     }
 
     /** Fetches a single record matching `where`, throwing if none is found. */
     async findOneOrThrow(where?: VSRepoWhere<T>, options?: AdapterMethodOptions<T>): Promise<T> {
-        const arg = { ...this.resolveReadArg(options), where: this.parseWhere(where) };
+        const arg = { ...this.resolveReadOneArg(options), where: this.parseWhere(where) };
 
         return this.execMethod(
             () => this.getPrismaRepository(options?.db).findFirstOrThrow(arg),

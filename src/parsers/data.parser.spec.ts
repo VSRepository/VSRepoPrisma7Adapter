@@ -823,6 +823,64 @@ describe("parsePrismaWriteData", () => {
         });
     });
 
+    describe("shared primary key (fkThere is the pk of the related entity)", () => {
+        const known = new Set(["id", "name", "passport", "passports"]);
+        const parseShared = (obj: object, relation: object) =>
+            parsePrismaWriteData(obj, "id", known, relation as AdapterRelations<any>);
+
+        it("should find the related record by its pk on update, and leave it out of the written fields", () => {
+            const passport = { personId: 1, number: "A" };
+
+            expect(
+                parseShared({ passport }, { passport: { mode: "oto", pk: "personId", fkThere: "personId" } }),
+            ).toEqual({
+                create: { passport: { create: { number: "A" } } },
+                update: { passport: { connectOrCreate: { where: { personId: 1 }, create: { number: "A" } } } },
+            });
+        });
+
+        it("should respect the 'upsert' strategy", () => {
+            const { update } = parseShared(
+                { passport: { personId: 1, number: "A" } },
+                { passport: { mode: "oto", pk: "personId", fkThere: "personId", onUpdate: "upsert" } },
+            );
+
+            expect(update).toEqual({
+                passport: {
+                    upsert: { where: { personId: 1 }, create: { number: "A" }, update: { number: "A" } },
+                },
+            });
+        });
+
+        it("should keep the related records of a to-many relation with the 'set' strategy", () => {
+            expect(
+                parseShared(
+                    { passports: [{ personId: 1, number: "A" }] },
+                    { passports: { mode: "otm", pk: "personId", fkThere: "personId", onUpdate: "set" } },
+                ),
+            ).toEqual({
+                create: { passports: { create: [{ number: "A" }] } },
+                update: {
+                    passports: {
+                        deleteMany: { personId: { notIn: [1] } },
+                        create: [],
+                        upsert: [{ where: { personId: 1 }, create: { number: "A" }, update: { number: "A" } }],
+                    },
+                },
+            });
+        });
+    });
+
+    it("should not take a scalar field named after a member of Object.prototype for a relation", () => {
+        const obj = { constructor: "Fiat", toString: "text" };
+
+        expect(
+            parsePrismaWriteData(obj, "id", new Set(["constructor", "toString"]), {
+                wheels: { mode: "otm", pk: "id" },
+            } as AdapterRelations<any>),
+        ).toEqual({ create: obj, update: obj });
+    });
+
     describe("fkHere (FK in the entity itself)", () => {
         const user = { email: "a@a.com", name: "A" };
 

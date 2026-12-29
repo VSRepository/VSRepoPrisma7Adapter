@@ -270,6 +270,28 @@ describe("VSRepoPrisma7Adapter", () => {
         });
     });
 
+    describe("fields that aren't written by the *Many methods", () => {
+        it.each([
+            ["with no relation configured", undefined],
+            ["with another relation configured", { address: relationsConfig.address }],
+        ])("should leave out an unconfigured relation and unknown fields, %s", async (_, relations) => {
+            const { adapter, user } = setup({ relations });
+            user.createMany!.mockResolvedValue({ count: 1 });
+            user.updateMany!.mockResolvedValue({ count: 1 });
+            const obj = { name: "Jane", posts: [{ title: "A" }], unknown: 1 };
+
+            await adapter.createMany([obj]);
+            await adapter.createManyReturning([obj]);
+            await adapter.updateMany({ id: "1" }, obj);
+            await adapter.updateManyReturning({ id: "1" }, obj);
+
+            expect(user.createMany!.mock.calls[0]![0].data).toEqual([{ name: "Jane" }]);
+            expect(user.createManyAndReturn!.mock.calls[0]![0].data).toEqual([{ name: "Jane" }]);
+            expect(user.updateMany!.mock.calls[0]![0].data).toEqual({ name: "Jane" });
+            expect(user.updateManyAndReturn!.mock.calls[0]![0].data).toEqual({ name: "Jane" });
+        });
+    });
+
     describe("findOne / findOneOrThrow / findMany", () => {
         it("should call findFirst with the parsed where and return the result", async () => {
             const { adapter, user } = setup();
@@ -298,6 +320,22 @@ describe("VSRepoPrisma7Adapter", () => {
 
             expect(result).toEqual({ id: "1" });
             expect(user.findFirstOrThrow).toHaveBeenCalledWith({ where: { id: "1" } });
+        });
+
+        it.each([5, 1, 0, -1])("should never send take to findFirst, with pagination.limit %i", async limit => {
+            const { adapter, user } = setup();
+            const options = { order: { name: "asc" }, pagination: { limit, offset: 2 } } as const;
+
+            await adapter.findOne({ age: 1 }, options);
+            await adapter.findOneOrThrow({ age: 1 }, options);
+
+            const arg = { where: { age: 1 }, orderBy: { name: "asc" }, skip: 2 };
+            expect(user.findFirst!.mock.calls[0]![0]).toStrictEqual({ ...arg, select: undefined, include: undefined });
+            expect(user.findFirstOrThrow!.mock.calls[0]![0]).toStrictEqual({
+                ...arg,
+                select: undefined,
+                include: undefined,
+            });
         });
 
         it("should map a P2025 error from findOneOrThrow to NOT_FOUND", async () => {

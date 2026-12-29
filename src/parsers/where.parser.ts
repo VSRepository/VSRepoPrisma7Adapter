@@ -155,7 +155,8 @@ function parseFieldValue(
 
     // Dois operadores iguais no mesmo campo (ex: `between` e `gte`) não cabem no mesmo objeto.
     const setOp = (op: string, operand: unknown): void => {
-        if (op in result) extras.push({ [field]: { [op]: operand, ...(ignoreCase && { mode: "insensitive" }) } });
+        if (Object.hasOwn(result, op))
+            extras.push({ [field]: { [op]: operand, ...(ignoreCase && { mode: "insensitive" }) } });
         else result[op] = operand;
     };
 

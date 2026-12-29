@@ -46,8 +46,12 @@ export function resolvePrismaModelName(prisma: unknown, modelName: string): stri
 /** The part of the constructor's `relations` config (`AdapterRelations`) that tells the cardinality. */
 type ConfiguredRelations = Readonly<Record<string, { mode?: string } | undefined>>;
 
+/** `hasOwn`, since a field can have the name of a member of `Object.prototype`, such as `constructor`. */
+const configuredRelation = (relations: ConfiguredRelations | undefined, name: string) =>
+    relations && Object.hasOwn(relations, name) ? relations[name] : undefined;
+
 const configuredKind = (relations: ConfiguredRelations | undefined, name: string) => {
-    switch (relations?.[name]?.mode) {
+    switch (configuredRelation(relations, name)?.mode) {
         case "oto":
         case "mto":
             return "to-one";
@@ -107,7 +111,7 @@ export function describePrismaEntityFields(
         if (target) {
             relation.entityReference = field.type;
 
-            if (configuredRelations?.[field.name]) {
+            if (configuredRelation(configuredRelations, field.name)) {
                 relationKeys.set(field.name, new Set(scalarFieldsOf(target)));
             }
 
