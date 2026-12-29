@@ -535,6 +535,7 @@ await userRepository.transaction(async tx => {
 
 - Se o callback aninhado lançar um erro, só as escritas dele sofrem rollback. A transaction externa segue aberta e utilizável; se você deixar o erro subir, a externa também sofre rollback.
 - Se o callback aninhado terminar, o savepoint é liberado, mas nada é persistido até a transaction externa dar commit: se a externa falhar depois, as escritas da aninhada sofrem rollback junto com ela.
+- A nested transaction ignora os próprios `isolationLevel`, `timeoutMs` e `maxWait`: ela faz parte da externa, então roda no nível de isolamento da transaction externa e dentro do limite de tempo dela. Defina essas [opções](#opções-da-transaction-e-maxwait) na transaction mais externa.
 - Dá para aninhar quantos níveis precisar, e um `db` que é um client raiz simplesmente abre uma transaction comum.
 - O mesmo vale para o [`execInTransaction`](#iniciar-uma-transaction-sem-uma-instância-do-adapter-execintransaction) estático quando ele recebe um transaction client.
 - `saveMany`, `deleteManyReturning` e os demais métodos que [passam pelo `runTransactional`](#transactions) reaproveitam o transaction client que recebem e não abrem um savepoint próprio.

@@ -535,6 +535,7 @@ await userRepository.transaction(async tx => {
 
 - If the nested callback throws, only its writes are rolled back. The outer transaction stays open and usable; if you let the error go up, the outer one rolls back too.
 - If the nested callback ends, its save point is released, but nothing is persisted until the outer transaction commits: if the outer one fails afterwards, the nested writes are rolled back with it.
+- The nested transaction ignores its own `isolationLevel`, `timeoutMs` and `maxWait`: it is part of the outer one, so it runs at the isolation level of the outer transaction and within its time limit. Set these [options](#transaction-options-and-maxwait) on the outermost transaction.
 - Nesting can go as deep as you need, and a `db` that is a root client simply opens a regular transaction.
 - The same applies to the static [`execInTransaction`](#starting-a-transaction-without-an-adapter-instance-execintransaction) when it receives a transaction client.
 - `saveMany`, `deleteManyReturning` and the other methods that [go through `runTransactional`](#transactions) reuse the transaction client they receive and don't open a save point of their own.
