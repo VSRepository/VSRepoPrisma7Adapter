@@ -4,11 +4,12 @@ import { Prisma7OrmTypes } from "../types/prisma7-orm-types.type.js";
 import { Prisma7ClientLike } from "../types/prisma7-client-like.type.js";
 
 /**
- * Tells apart a root Prisma Client from an active transaction client: only the root client exposes `$on` (used
- * for event listeners), Prisma's interactive transaction client doesn't (see `Prisma7ClientLike`).
+ * Tells apart a root Prisma Client from an active transaction client: only the root client exposes `$connect`,
+ * Prisma's interactive transaction client doesn't (see `Prisma7ClientLike`). `$on` can't be used for this, since a
+ * root client created with `$extends` doesn't have it.
  */
 export function isPrismaRootClient(db: any): boolean {
-    return typeof db?.$on === "function";
+    return typeof db?.$connect === "function";
 }
 
 /**

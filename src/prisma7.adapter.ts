@@ -265,8 +265,8 @@ export class VSRepoPrisma7Adapter<T, K extends Prisma7ClientLike = Prisma7Client
 
     /**
      * Tells apart a root Prisma Client from an active transaction client: only
-     * the root client exposes `$on` (used for event listeners), Prisma's
-     * interactive transaction client doesn't (see `Prisma7ClientLike`).
+     * the root client (also when created with `$extends`) exposes `$connect`,
+     * Prisma's interactive transaction client doesn't (see `Prisma7ClientLike`).
      */
     private isRootClient(db: any): boolean {
         return isPrismaRootClient(db);

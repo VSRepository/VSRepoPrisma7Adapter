@@ -32,7 +32,7 @@ export type Prisma7AdapterOptions = {
  */
 export type Prisma7OrmTypes<
     DB extends Prisma7ClientLike,
-    TX extends Omit<Prisma7ClientLike, "$on"> | undefined = undefined,
+    TX extends Omit<Prisma7ClientLike, "$connect"> | undefined = undefined,
 > = {
     dbClient: DB;
     dbTransaction: TX extends undefined ? TxParam<DB> : TX;

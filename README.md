@@ -24,6 +24,7 @@
 - [Installation](#installation)
 - [Basic usage](#basic-usage)
 - [Constructor config](#constructor-config)
+    - [Composite primary keys](#composite-primary-keys)
 - [Global config](#global-config)
 - [Relations](#relations)
     - [The two `relations`](#the-two-relations)
@@ -110,6 +111,7 @@ At construction, the adapter checks the Prisma Client and the model, and resolve
 - a `null`/`undefined` client throws a `VSRepoAdapterError` (code `MISSING_DB_CLIENT`);
 - a `modelName` with no matching delegate on the client (`prisma.<modelName>`) throws `MODEL_NOT_FOUND`;
 - a `pkName` that isn't a scalar field of the model (`prisma.<modelName>.fields`) throws `FIELD_NOT_FOUND`, and the message lists the fields it found. A delegate with no `fields` metadata at all (i.e. not a Prisma 7 generated client) throws `MODEL_NOT_FOUND`;
+- a composite primary key (`@@id([a, b])`) **is not supported, and it isn't detected** — see [Composite primary keys](#composite-primary-keys);
 - the provider comes from `provider` when set; otherwise it's detected from the generated client (`_engineConfig.activeProvider`, falling back to the driver adapter's `provider`). If it can't be detected, construction throws `NOT_SUPPORTED` — set `provider` explicitly in that case (one of `postgresql`, `cockroachdb`, `mysql`, `sqlite`, `sqlserver`).
 
 By default, `%` and `_` are `LIKE` wildcards in the value of `contains`, `startsWith` and `endsWith`, because Prisma doesn't escape them: `contains: "100%"` also finds "1000". With `escapeLikeWildcards: true`, they are escaped and compared literally, and so is the escape character itself, `\`. On SQL Server, the escape uses brackets, so `[` is escaped instead of `\`. On SQLite, construction throws `NOT_SUPPORTED` with it on.
@@ -117,6 +119,24 @@ By default, `%` and `_` are `LIKE` wildcards in the value of `contains`, `starts
 The other fields (`relations`, `logLevel`, `allowOmitPk`, `contextName`) are checked by TypeScript only, not at runtime.
 
 `contextName` selects the [global config](#global-config) and is the default `contextName` of the repository (see [Contexts](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.md#contexts)). A model is identified by its name in the Prisma schema (`User`, for `prisma.user`), so two databases that have a model with the same name need different contexts.
+
+### Composite primary keys
+
+The adapter **doesn't support** models with a composite primary key (`@@id([a, b])`). `pkName` takes a single field, which has to identify a record by itself.
+
+Don't pass one of the fields of the composite key as `pkName`: the construction doesn't reject it, since the Prisma Client doesn't expose that information at runtime, and the methods that select the records by `pkName` would reach the wrong ones.
+
+To use the adapter with one of these models, give it a primary key of its own and keep the combination unique:
+
+```prisma
+model Membership {
+  id      Int @id @default(autoincrement())
+  userId  Int
+  groupId Int
+
+  @@unique([userId, groupId])
+}
+```
 
 ## Global config
 
@@ -456,7 +476,7 @@ The `where` of a relation (`relationsOptions`) is checked the same way as the to
 - Most methods (single, one-call Prisma operations) simply run directly on `options?.db`: hand them a transaction client and the call participates in that transaction, starting nothing new.
 - `saveMany` and `deleteManyReturning` — and `updateManyReturning`/`createManyReturning`/the atomic `*ManyReturning` methods when you pass `select` or `relations` — need to run **more than one** Prisma operation atomically (`saveMany` saves each record individually; `updateManyReturning`/`createManyReturning`/the atomic `*ManyReturning` methods do an `updateManyAndReturn`/`createManyAndReturn` + `findMany`; `deleteManyReturning` does a `findMany` + `deleteMany`), so they go through `runTransactional`. Without `select`/`relations`, `updateManyReturning`/`createManyReturning`/the atomic `*ManyReturning` methods are a single Prisma call. If `options.db` is already an active transaction client, it's reused — no save point is started (see [Nested transactions](#nested-transactions) if you need one); otherwise, a new transaction is created (on `options.db` if provided, or on the root client otherwise).
 
-A transaction client is told apart from the root `PrismaClient` by the `$on` method: Prisma's root client exposes it (for event listeners), the interactive transaction client doesn't. This is what `Prisma7ClientLike`/`Prisma7OrmTypes` encode in their types.
+A transaction client is told apart from the root `PrismaClient` by the `$connect` method: Prisma's root client exposes it, also when it was created with `$extends`, and the interactive transaction client doesn't. This is what `Prisma7ClientLike`/`Prisma7OrmTypes` encode in their types.
 
 ```typescript
 await userRepository.transaction(async tx => {

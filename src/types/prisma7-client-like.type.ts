@@ -1,5 +1,5 @@
 /**
- * Duck-typing for a PrismaClient.
+ * Duck-typing for a PrismaClient, also when it was created with `$extends`.
  *
  * @publicApi
  */
@@ -8,6 +8,6 @@ export type Prisma7ClientLike = {
     $executeRawUnsafe: any;
     $queryRaw: any;
     $queryRawUnsafe: any;
-    $on: any;
+    $connect: any;
     $transaction?: (fn: (tx: any) => any) => any;
 };

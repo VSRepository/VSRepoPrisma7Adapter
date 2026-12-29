@@ -86,7 +86,7 @@ function createPrisma(overrides: Record<string, unknown> = {}): any {
         user: delegate("User", ["id", "email", "name", "balance", "role"]),
         address: delegate("Address", ["id", "street", "city", "userId"]),
         post: delegate("Post", ["id", "title", "authorId"]),
-        $on: vi.fn(),
+        $connect: vi.fn(),
         _runtimeDataModel: runtimeDataModel,
         ...overrides,
     };

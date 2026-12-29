@@ -4,6 +4,7 @@ import { PlainObject } from "../types/plain-object.type.js";
 import { PrismaProvider } from "../types/prisma-provider.type.js";
 import { escapeLikePattern } from "../utils/escape-like-pattern.util.js";
 import { isPlainObject } from "../validators/is-plain-object.validator.js";
+import { isPrismaNull } from "../validators/is-prisma-null.validator.js";
 
 const SCALAR_OPERATORS = new Set([
     "equals",
@@ -342,6 +343,12 @@ export function parsePrismaWhere<T>(
             }
 
             default: {
+                // O Prisma só aceita esses valores dentro de um operador
+                if (isPrismaNull(value)) {
+                    result[key] = { equals: value };
+                    break;
+                }
+
                 const parsed = parseFieldValue(key, value, provider, escapeLikeWildcards, extras);
 
                 // Um campo sem operadores não filtra nada, ou só filtra pelo que foi para `extras`

@@ -1396,6 +1396,43 @@ export function defineAdapterIntegrationSuite(config: AdapterIntegrationConfig):
                 await expect(prisma.user.count({ where: { email: "new@mail.com" } })).resolves.toBe(0);
             });
 
+            describe("with a client created with $extends", () => {
+                // O repository sempre passa o client dele em `options.db`, mesmo sem uma transaction.
+                const createExtended = () => {
+                    const extended = prisma.$extends({ name: "test" });
+                    const adapter = new VSRepoPrisma7Adapter<UserRow>(extended, {
+                        modelName: "user",
+                        pkName: "id",
+                        logLevel: VSLogLevel.NONE,
+                    });
+
+                    return { adapter, extended };
+                };
+
+                it("should roll back every record of saveMany when one of them fails", async () => {
+                    const { adapter, extended } = createExtended();
+                    await seedUser({ email: "taken@mail.com" });
+
+                    await expect(
+                        adapter.saveMany([{ email: "new@mail.com" }, { email: "taken@mail.com" }], { db: extended }),
+                    ).rejects.toMatchObject({ code: AdapterErrorCode.UNIQUE_CONSTRAINT_VIOLATION });
+
+                    await expect(prisma.user.count({ where: { email: "new@mail.com" } })).resolves.toBe(0);
+                });
+
+                it("should still join the transaction of the extended client", async () => {
+                    const { adapter } = createExtended();
+                    const rollback = new Error("rollback everything");
+                    const failing = adapter.runInTransaction(async tx => {
+                        await adapter.saveMany([{ email: "new@mail.com" }], { db: tx });
+                        throw rollback;
+                    });
+
+                    await expect(failing).rejects.toBe(rollback);
+                    await expect(prisma.user.count()).resolves.toBe(0);
+                });
+            });
+
             it("should update a record", async () => {
                 const john = await seedUser({ name: "John" });
 

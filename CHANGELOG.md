@@ -12,10 +12,18 @@ All notable changes to this project will be documented in this file.
 
 - `order` with more than one field in the same object, such as `{ name: "asc", balance: "desc" }`, now sorts by all of them, in the order of the keys, instead of throwing `INVALID_DATA`. This also applies to the fields of a relation and to the `order` of `relationsOptions`
 - Saving a record loaded with nested relations, such as `{ posts: { tags: true } }`, no longer fails because of the relations inside the related records. Only the scalar fields of a related record are written, and its own relations are left out, like a relation that isn't configured. The relation still needs `fkThere` when the related record carries its FK
+- With a Prisma Client created with `$extends`, `saveMany`, `deleteManyReturning` and the other methods that run more than one operation now run in a transaction again. Before, the extended client was mistaken for a transaction client, so when a record of `save([...])` failed, the previous ones stayed in the database
+- A class instance in the `where`, such as `Prisma.DbNull` or a `Uint8Array`, is no longer read as a plain object. Before, `{ meta: { not: Prisma.DbNull } }` or an empty `Uint8Array` became an empty filter, so it matched every record, even in `deleteMany` and `updateMany`. `Prisma.DbNull`, `Prisma.JsonNull` and `Prisma.AnyNull` are also accepted as a direct value, as a shorthand for `equals`
+- The types now accept a Prisma Client created with `$extends`
 
 ### Changed
 
 - Prisma's nested write syntax inside a related object, such as `posts: [{ title: "A", tags: { create: [...] } }]`, which was undocumented and not covered by the types, is now left out of the write instead of being sent to Prisma
+- `Prisma7ClientLike` now requires `$connect` instead of `$on`, which is also how a root client is told apart from a transaction client. This only affects those who pass a hand-written client, such as a mock
+
+### Documentation
+
+- Documented that composite primary keys (`@@id([a, b])`) are not supported
 
 ## [Unreleased] (Português)
 
@@ -23,10 +31,18 @@ All notable changes to this project will be documented in this file.
 
 - `order` com mais de um campo no mesmo objeto, como `{ name: "asc", balance: "desc" }`, agora ordena por todos eles, na ordem das chaves, em vez de lançar `INVALID_DATA`. Isso também vale para os campos de uma relation e para o `order` do `relationsOptions`
 - Salvar um registro carregado com relations aninhadas, como `{ posts: { tags: true } }`, não falha mais por causa das relations dentro dos registros relacionados. Só os campos escalares de um relacionado são escritos, e as relations dele ficam de fora, como uma relation não configurada. A relation ainda precisa do `fkThere` quando o relacionado traz a FK dele
+- Com um Prisma Client criado com `$extends`, `saveMany`, `deleteManyReturning` e os outros métodos que rodam mais de uma operação voltam a rodar em uma transaction. Antes, o client estendido era confundido com um transaction client, então, quando um registro do `save([...])` falhava, os anteriores ficavam gravados
+- Uma instância de classe no `where`, como `Prisma.DbNull` ou um `Uint8Array`, não é mais lida como um objeto comum. Antes, `{ meta: { not: Prisma.DbNull } }` ou um `Uint8Array` vazio viravam um filtro vazio, que batia com todos os registros, até no `deleteMany` e no `updateMany`. `Prisma.DbNull`, `Prisma.JsonNull` e `Prisma.AnyNull` também são aceitos como valor direto, como atalho de `equals`
+- Os tipos agora aceitam um Prisma Client criado com `$extends`
 
 ### Alterado
 
 - A sintaxe de nested write do Prisma dentro de um objeto relacionado, como `posts: [{ title: "A", tags: { create: [...] } }]`, que não era documentada nem coberta pelos tipos, agora fica fora da escrita em vez de ser enviada ao Prisma
+- `Prisma7ClientLike` agora exige o `$connect` em vez do `$on`, que também é como um client raiz é diferenciado de um transaction client. Isso só afeta quem passa um client escrito à mão, como um mock
+
+### Documentação
+
+- Documentado que primary keys compostas (`@@id([a, b])`) não são suportadas
 
 ## [2.0.0-dev.11] - 2026-12-26
 

@@ -82,9 +82,9 @@ const ownerRelationsConfig = {
 };
 
 /**
- * Builds the adapter on top of a fake Prisma Client: the root client exposes `$on`
+ * Builds the adapter on top of a fake Prisma Client: the root client exposes `$connect`
  * (like the real one) and a `$transaction` that hands `tx` (which does NOT expose
- * `$on`, like Prisma's interactive transaction client) to the callback.
+ * `$connect`, like Prisma's interactive transaction client) to the callback.
  */
 function setup(config: Record<string, unknown> = {}, prismaOverrides: Record<string, unknown> = {}) {
     const user = createDelegate();
@@ -93,7 +93,7 @@ function setup(config: Record<string, unknown> = {}, prismaOverrides: Record<str
 
     const prisma: any = {
         user,
-        $on: vi.fn(),
+        $connect: vi.fn(),
         $executeRaw: vi.fn(),
         $executeRawUnsafe: vi.fn(),
         $queryRaw: vi.fn(),
@@ -729,7 +729,7 @@ describe("VSRepoPrisma7Adapter", () => {
             const { adapter, prisma, tx, txUser } = setup();
             const otherRoot: any = {
                 user: createDelegate(),
-                $on: vi.fn(),
+                $connect: vi.fn(),
                 $transaction: vi.fn(async (fn: any) => fn(tx)),
             };
             txUser.create!.mockResolvedValue({ id: "1" });
@@ -1492,7 +1492,7 @@ describe("VSRepoPrisma7Adapter", () => {
     });
 
     describe("nested transactions", () => {
-        /** Transaction client that, like Prisma's real one, has `$transaction` at runtime but no `$on`. */
+        /** Transaction client that, like Prisma's real one, has `$transaction` at runtime but no `$connect`. */
         function nestedTx() {
             const inner: any = { user: createDelegate() };
             const tx: any = { user: createDelegate(), $transaction: vi.fn(async (fn: any) => fn(inner)) };
@@ -1528,7 +1528,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
         it("should open a regular transaction, with its options, when db is a root client", async () => {
             const { adapter, prisma, tx } = setup();
-            const otherRoot: any = { $on: vi.fn(), $transaction: vi.fn(async (fn: any) => fn(tx)) };
+            const otherRoot: any = { $connect: vi.fn(), $transaction: vi.fn(async (fn: any) => fn(tx)) };
             const fn = vi.fn().mockResolvedValue(undefined);
 
             await adapter.runInTransaction(fn, { db: otherRoot, timeoutMs: 1000 });

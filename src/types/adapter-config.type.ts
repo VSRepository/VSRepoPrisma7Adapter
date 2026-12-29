@@ -15,7 +15,10 @@ export interface Prisma7AdapterConfig<T = any, K extends Prisma7ClientLike = Pri
     modelName: [PrismaClientModels<K>] extends [never] ? string : PrismaClientModels<K>;
     /**
      * Name of the entity's primary key field (e.g. `"id"`). It must be a scalar
-     * field of the Prisma model.
+     * field of the Prisma model that identifies a record by itself.
+     *
+     * Composite primary keys (`@@id([a, b])`) are not supported: don't pass one of
+     * their fields here.
      */
     pkName: KeysOfType<T, Primitive> & string;
     /**
