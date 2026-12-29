@@ -881,6 +881,70 @@ describe("parsePrismaWriteData", () => {
         ).toEqual({ create: obj, update: obj });
     });
 
+    describe("scalar FK of a relation next to the object of another one", () => {
+        const known = new Set(["id", "name", "categoryId", "category", "supplierId", "supplier", "tags"]);
+        const config = {
+            category: { mode: "mto", pk: "id", fkHere: "categoryId" },
+            supplier: { mode: "mto", pk: "code", fkHere: "supplierId", onDisconnect: "delete" },
+            tags: { mode: "mtm", pk: "id" },
+        };
+        const parseProduct = (obj: object, relationsConfig: object = config, pkName = "id") =>
+            parsePrismaWriteData(obj, pkName, known, relationsConfig as AdapterRelations<any>, true, true);
+        const category = { id: 1, name: "c" };
+        const createCategory = { connectOrCreate: { where: { id: 1 }, create: category } };
+        const updateCategory = { connect: { id: 1 } };
+
+        it("should send the scalar FK as a connect by the pk of its relation", () => {
+            expect(parseProduct({ id: 9, name: "p", categoryId: 1, category, supplierId: 7 })).toEqual({
+                create: { name: "p", category: createCategory, supplier: { connect: { code: 7 } } },
+                update: { name: "p", category: updateCategory, supplier: { connect: { code: 7 } } },
+            });
+        });
+
+        it("should only disconnect a null FK, never delete, and leave it out of the create", () => {
+            expect(parseProduct({ category, supplierId: null })).toEqual({
+                create: { category: createCategory },
+                update: { category: updateCategory, supplier: { disconnect: true } },
+            });
+        });
+
+        it("should also do it when the object of the other relation is null", () => {
+            expect(parseProduct({ category: null, supplierId: 7 })).toEqual({
+                create: { supplier: { connect: { code: 7 } } },
+                update: { category: { disconnect: true }, supplier: { connect: { code: 7 } } },
+            });
+        });
+
+        it("should prefer the object of the relation over its scalar FK", () => {
+            const { update } = parseProduct({ category, categoryId: 5, supplier: { code: 7 }, supplierId: 8 });
+
+            expect(update).toEqual({ category: updateCategory, supplier: { connect: { code: 7 } } });
+        });
+
+        it("should keep the scalar FKs when there is no object of an fkHere relation", () => {
+            const obj = { name: "p", categoryId: 1, supplierId: null };
+
+            expect(parseProduct(obj)).toEqual({ create: obj, update: obj });
+            expect(parseProduct({ ...obj, tags: [] }).update).toMatchObject(obj);
+        });
+
+        it("should ignore an undefined FK", () => {
+            expect(parseProduct({ category, supplierId: undefined }).update).toEqual({ category: updateCategory });
+        });
+
+        it("should keep the FK of a relation that isn't configured", () => {
+            const { update } = parseProduct({ category, supplierId: 7 }, { category: config.category });
+
+            expect(update).toEqual({ category: updateCategory, supplierId: 7 });
+        });
+
+        it("should keep treating an FK that is the primary key as the primary key", () => {
+            expect(parseProduct({ category, supplierId: 7 }, config, "supplierId").update).toEqual({
+                category: updateCategory,
+            });
+        });
+    });
+
     describe("fkHere (FK in the entity itself)", () => {
         const user = { email: "a@a.com", name: "A" };
 

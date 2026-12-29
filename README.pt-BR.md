@@ -282,6 +282,26 @@ relations: { user: { mode: "oto", pk: "id", fkHere: "userId" } }
 - **`fkThere`** — nome da FK que fica na entidade **relacionada**. Um objeto relacionado carregado com `get`/`find` normalmente a traz (`address: { id, street, userId }`), mas a relation já define esse valor, e o Prisma não aceita ela dentro do nested write. O adapter remove a FK do(s) payload(s) relacionado(s) antes de montar a escrita.
 - **`fkHere`** — nome da FK que fica **nesta** entidade. O Prisma não aceita a FK escalar junto do objeto de relation, então, quando o campo da relation está no payload, o adapter remove esse campo do `create` e do `update`. Um payload que traz só a FK escalar (sem o objeto de relation) fica como está.
 
+**Models com mais de uma FK.** O Prisma também não aceita o objeto de uma relation junto da FK escalar de **outra**. É o que acontece ao carregar um produto com `category` e salvá-lo: ele traz o objeto `category` e o `supplierId`. Configure o `fkHere` das duas relations, e o adapter envia a FK como um `connect` (ou um `disconnect`, quando ela é `null`):
+
+```typescript
+// ProductRepository, com allowOmitPk: true (veja a próxima seção)
+relations: {
+    category: { mode: "mto", pk: "id", fkHere: "categoryId" },
+    supplier: { mode: "mto", pk: "id", fkHere: "supplierId" },
+}
+
+const product = await productRepository.getOrThrow(1, { relations: { category: true } });
+
+product.name = "Novo nome";
+
+await productRepository.save(product); // supplierId: 7 vira supplier: { connect: { id: 7 } }
+```
+
+- Se a relation da outra FK **não** estiver configurada, o Prisma rejeita a escrita (`INVALID_DATA`), já que o adapter não tem como saber a qual relation a FK pertence.
+- A `pk` da relation precisa ser o campo que a FK referencia (o `references` do `@relation`), porque é por ela que o `connect` busca o registro.
+- Com o `connect`, uma FK que aponta pra um registro que não existe lança `NOT_FOUND`, e não `FOREIGN_KEY_VIOLATION`.
+
 O `fkHere` tem mais uma consequência, pra primary key — leia a próxima seção.
 
 #### `allowOmitPk`

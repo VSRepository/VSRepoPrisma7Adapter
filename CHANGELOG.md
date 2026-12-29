@@ -23,6 +23,7 @@ All notable changes to this project will be documented in this file.
 - `createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` now leave out the relations that aren't configured and the fields that the model doesn't have, like the other write methods, instead of failing
 - A scalar field with a name such as `constructor` or `toString` is no longer taken for a relation in the writes
 - `findOne` and `findOneOrThrow` now ignore `pagination.limit`, which failed with any value other than `1` and `-1`. With `-1`, they return the first record instead of the last one: to read the last, invert the `order`
+- A payload with the object of a relation and the scalar FK of another one, such as `{ category: {...}, supplierId: 7 }`, no longer fails when both relations are configured with `fkHere`. The FK is sent as a `connect`, or as a `disconnect` when it is `null`. This is what a record loaded with only one of its relations looks like when it is saved
 
 ### Changed
 
@@ -50,6 +51,7 @@ All notable changes to this project will be documented in this file.
 - `createMany`, `createManyReturning`, `updateMany` e `updateManyReturning` agora descartam as relations que não estão configuradas e os campos que o model não tem, como os outros métodos de escrita, em vez de falhar
 - Um campo escalar com um nome como `constructor` ou `toString` não é mais tratado como relation nas escritas
 - `findOne` e `findOneOrThrow` agora ignoram o `pagination.limit`, que falhava com qualquer valor diferente de `1` e `-1`. Com `-1`, eles retornam o primeiro registro em vez do último: para ler o último, inverta o `order`
+- Um payload com o objeto de uma relation e a FK escalar de outra, como `{ category: {...}, supplierId: 7 }`, não falha mais quando as duas relations estão configuradas com `fkHere`. A FK é enviada como um `connect`, ou como um `disconnect` quando é `null`. É assim que fica um registro carregado com só uma das relations quando ele é salvo
 
 ### Alterado
 

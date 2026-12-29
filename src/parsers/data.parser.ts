@@ -157,6 +157,35 @@ function parseToManyRelation(
 }
 
 /**
+ * Replaces the scalar FKs of the configured `fkHere` relations with a `connect` (or a `disconnect`, when `null`) of the
+ * relation. Prisma doesn't accept a scalar FK next to the object of any relation that holds its FK in the same entity,
+ * even when they are different relations.
+ *
+ * Only for a payload that has such an object. The primary key and the relations that are in the payload are left alone.
+ */
+function connectScalarFks(
+    { create, update }: PrismaWriteData,
+    relations: PlainObject,
+    pkName: string,
+    omittedKeys: readonly string[],
+): void {
+    for (const [name, relation] of Object.entries(relations) as [string, Relation<any, any, "oto" | "mto">][]) {
+        const fk = relation.fkHere;
+
+        if (fk === undefined || fk === pkName || omittedKeys.includes(fk) || !Object.hasOwn(create, fk)) continue;
+
+        const value = create[fk];
+
+        delete create[fk];
+        delete update[fk];
+
+        // There is nothing to disconnect from a record that doesn't exist yet
+        if (value !== null) create[name] = { connect: { [relation.pk]: value } };
+        update[name] = value === null ? { disconnect: true } : { connect: { [relation.pk]: value } };
+    }
+}
+
+/**
  * @param relationKeys Scalar fields of the related model, by relation name. The related objects of a relation that
  * isn't in it are not filtered.
  * @param onNestedDrop Called with the fields left out of the related objects of a relation, when there are any.
@@ -247,6 +276,8 @@ export function parsePrismaWriteData<T>(
             create = omitKey(create, key);
             update = omitKey(update, key);
         }
+
+        connectScalarFks({ create, update }, relations as PlainObject, pkName, keysToOmit);
     }
 
     return { create, update };

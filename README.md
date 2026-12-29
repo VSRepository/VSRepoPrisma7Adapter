@@ -282,6 +282,26 @@ relations: { user: { mode: "oto", pk: "id", fkHere: "userId" } }
 - **`fkThere`** — name of the FK that lives in the **related** entity. A related object loaded with `get`/`find` usually carries it (`address: { id, street, userId }`), but the relation already sets it, and Prisma doesn't accept it inside the nested write. The adapter strips it from the related payload(s) before building the write.
 - **`fkHere`** — name of the FK that lives in **this** entity. Prisma doesn't accept the scalar FK together with the relation object, so when the relation field is in the payload the adapter drops this field from `create` and `update`. A payload that carries only the scalar FK (and no relation object) is left as it is.
 
+**Models with more than one FK.** Prisma also doesn't accept the object of a relation next to the scalar FK of **another** one. That is what happens when you load a product with its `category` and save it: it carries the `category` object and `supplierId`. Configure the `fkHere` of both relations, and the adapter sends the FK as a `connect` (or a `disconnect`, when it is `null`):
+
+```typescript
+// ProductRepository, with allowOmitPk: true (see the next section)
+relations: {
+    category: { mode: "mto", pk: "id", fkHere: "categoryId" },
+    supplier: { mode: "mto", pk: "id", fkHere: "supplierId" },
+}
+
+const product = await productRepository.getOrThrow(1, { relations: { category: true } });
+
+product.name = "New name";
+
+await productRepository.save(product); // supplierId: 7 becomes supplier: { connect: { id: 7 } }
+```
+
+- If the relation of the other FK is **not** configured, Prisma rejects the write (`INVALID_DATA`), since the adapter can't know which relation the FK belongs to.
+- The `pk` of the relation has to be the field that the FK references (the `references` of `@relation`), since `connect` looks the record up by it.
+- With `connect`, an FK that points to a record that doesn't exist throws `NOT_FOUND`, not `FOREIGN_KEY_VIOLATION`.
+
 `fkHere` has one more consequence, for the primary key — read the next section.
 
 #### `allowOmitPk`

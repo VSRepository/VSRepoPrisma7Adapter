@@ -87,6 +87,10 @@ type ToOneOptions<K> = {
      * entity's primary key: if the payload has one, the write throws
      * `INVALID_DATA` unless `allowOmitPk` is enabled (see
      * `Prisma7AdapterConfig.allowOmitPk`).
+     *
+     * When the payload has the object of another `fkHere` relation, but only
+     * this field for this one, the adapter sends it as a `connect` by the `pk`
+     * of the relation, which has to be the field that the FK references.
      */
     fkHere?: (KeysOfType<K, Primitive> & string) | (string & {});
     /**
