@@ -30,6 +30,7 @@ All notable changes to this project will be documented in this file.
 
 - Prisma's nested write syntax inside a related object, such as `posts: [{ title: "A", tags: { create: [...] } }]`, which was undocumented and not covered by the types, is now left out of the write instead of being sent to Prisma
 - `Prisma7ClientLike` now requires `$connect` instead of `$on`, which is also how a root client is told apart from a transaction client. This only affects those who pass a hand-written client, such as a mock
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.15`**
 
 ### Documentation
 
@@ -59,6 +60,7 @@ All notable changes to this project will be documented in this file.
 
 - A sintaxe de nested write do Prisma dentro de um objeto relacionado, como `posts: [{ title: "A", tags: { create: [...] } }]`, que não era documentada nem coberta pelos tipos, agora fica fora da escrita em vez de ser enviada ao Prisma
 - `Prisma7ClientLike` agora exige o `$connect` em vez do `$on`, que também é como um client raiz é diferenciado de um transaction client. Isso só afeta quem passa um client escrito à mão, como um mock
+- **Peer dependency `vsrepo` elevada para `^3.0.0-dev.15`**
 
 ### Documentação
 
