@@ -371,7 +371,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
         it("should report typos when the repository is created, all at once", () => {
             class InvalidRepository extends VSRepository<User, number> {
                 constructor() {
-                    super({ adapter: adapter(), logLevel: VSLogLevel.NONE });
+                    super({ adapter: adapter(), logLevel: VSLogLevel.NONE, registerEntity: false });
                 }
 
                 @DynamicMethod()
@@ -414,7 +414,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
         it("should check the cardinality of the relation modifiers when the config or isList tells it", () => {
             class WrongModifierRepository extends VSRepository<User, number> {
                 constructor(prisma = createPrisma()) {
-                    super({ adapter: adapter(prisma), logLevel: VSLogLevel.NONE });
+                    super({ adapter: adapter(prisma), logLevel: VSLogLevel.NONE, registerEntity: false });
                 }
 
                 @DynamicMethod()
@@ -436,6 +436,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
                             logLevel: VSLogLevel.NONE,
                         }),
                         logLevel: VSLogLevel.NONE,
+                        registerEntity: false,
                     });
                 }
 

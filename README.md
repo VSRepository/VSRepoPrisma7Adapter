@@ -608,9 +608,9 @@ The adapter uses `VSLogger` (from `vsrepo`) internally: each operation logs a `D
 
 ## Requirements
 
-- `vsrepo` ^3.0.0-dev.15
+- `vsrepo` ^3.0.0-dev.16
 - `@prisma/client` ^7.10.1
-- Node.js `>=22`
+- Node.js `>=22.12`
 - A PostgreSQL, CockroachDB, MySQL, SQLite or SQL Server database (all covered by the integration tests)
 
 ## Contributing
