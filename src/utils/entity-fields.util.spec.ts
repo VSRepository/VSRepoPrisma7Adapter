@@ -1,6 +1,6 @@
 import { DynamicMethod, VSLogLevel, VSRepoError, VSRepoErrorType, VSRepository } from "vsrepo";
 import { VSRepoPrisma7Adapter } from "../prisma7.adapter.js";
-import { describePrismaEntityFields } from "./entity-fields.util.js";
+import { canBeAutoincrement, describePrismaEntityFields } from "./entity-fields.util.js";
 import "reflect-metadata";
 
 type RuntimeField = { name: string; kind: string; isList?: boolean; type?: string };
@@ -86,7 +86,7 @@ function createPrisma(overrides: Record<string, unknown> = {}): any {
         user: delegate("User", ["id", "email", "name", "balance", "role"]),
         address: delegate("Address", ["id", "street", "city", "userId"]),
         post: delegate("Post", ["id", "title", "authorId"]),
-        $on: vi.fn(),
+        $connect: vi.fn(),
         _runtimeDataModel: runtimeDataModel,
         ...overrides,
     };
@@ -94,6 +94,23 @@ function createPrisma(overrides: Record<string, unknown> = {}): any {
 
 const describeFields = (...args: Parameters<typeof describePrismaEntityFields>) =>
     describePrismaEntityFields(...args).entityFields;
+
+describe("canBeAutoincrement", () => {
+    const check = (ref: object | undefined) => canBeAutoincrement({ user: { fields: { id: ref } } }, "user", "id");
+
+    it.each(["Int", "BigInt"])("should be true for %s", typeName => {
+        expect(check({ typeName })).toBe(true);
+    });
+
+    it.each(["String", "DateTime", "Decimal", "Bytes", "Role"])("should be false for %s", typeName => {
+        expect(check({ typeName })).toBe(false);
+    });
+
+    it("should be true when the type isn't known", () => {
+        expect(check({})).toBe(true);
+        expect(check(undefined)).toBe(true);
+    });
+});
 
 describe("describePrismaEntityFields", () => {
     it("should list scalars and enums, and leave out relations and unsupported columns", () => {
@@ -354,7 +371,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
         it("should report typos when the repository is created, all at once", () => {
             class InvalidRepository extends VSRepository<User, number> {
                 constructor() {
-                    super({ adapter: adapter(), logLevel: VSLogLevel.NONE });
+                    super({ adapter: adapter(), logLevel: VSLogLevel.NONE, registerEntity: false });
                 }
 
                 @DynamicMethod()
@@ -397,7 +414,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
         it("should check the cardinality of the relation modifiers when the config or isList tells it", () => {
             class WrongModifierRepository extends VSRepository<User, number> {
                 constructor(prisma = createPrisma()) {
-                    super({ adapter: adapter(prisma), logLevel: VSLogLevel.NONE });
+                    super({ adapter: adapter(prisma), logLevel: VSLogLevel.NONE, registerEntity: false });
                 }
 
                 @DynamicMethod()
@@ -419,6 +436,7 @@ describe("VSRepoPrisma7Adapter - getEntityFields", () => {
                             logLevel: VSLogLevel.NONE,
                         }),
                         logLevel: VSLogLevel.NONE,
+                        registerEntity: false,
                     });
                 }
 

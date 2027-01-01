@@ -1,3 +1,4 @@
+import { AnyNull, DbNull, JsonNull } from "@prisma/client/runtime/client";
 import { AdapterErrorCode, DecimalLike, VSRepoAdapterError, VSRepoWhere } from "vsrepo";
 import { PrismaProvider } from "../types/prisma-provider.type.js";
 import { parsePrismaWhere } from "./where.parser.js";
@@ -556,6 +557,49 @@ describe("parsePrismaWhere", () => {
                 address: { is: { OR: [{ city: "Aracaju" }, { state: "SP" }] } },
                 AND: [{ OR: [{ address: { isNot: {} } }, { address: { is: { NOT: { NOT: { state: "RJ" } } } } }] }],
             });
+        });
+    });
+
+    describe("class instances", () => {
+        interface Document {
+            sku: string;
+            meta: unknown;
+            data: Uint8Array;
+        }
+
+        /** `Bytes` and the null values of Prisma aren't covered by `VSRepoWhere`. */
+        const parse = (where: unknown) => parsePrismaWhere(where as VSRepoWhere<Document>);
+
+        it.each([
+            ["DbNull", DbNull],
+            ["JsonNull", JsonNull],
+            ["AnyNull", AnyNull],
+        ])("should keep Prisma.%s as a filter", (_, value) => {
+            const parsed = parse({ meta: value });
+
+            expect(parsed).toEqual({ meta: { equals: value } });
+            expect((parsed as any).meta.equals).toBe(value);
+
+            for (const operator of ["equals", "not"]) {
+                expect((parse({ meta: { [operator]: value } }) as any).meta[operator]).toBe(value);
+            }
+        });
+
+        it("should keep the null values of Prisma inside the logical operators", () => {
+            expect(parse({ NOT: { meta: DbNull } })).toEqual({ NOT: { meta: { equals: DbNull } } });
+            expect(parse({ OR: [{ meta: DbNull }, { sku: "a" }] })).toEqual({
+                OR: [{ meta: { equals: DbNull } }, { sku: "a" }],
+            });
+        });
+
+        it.each([
+            ["an empty Uint8Array", new Uint8Array()],
+            ["a Uint8Array", new Uint8Array([1, 2])],
+            ["a Buffer", Buffer.from("ab")],
+        ])("should keep %s as a direct value", (_, value) => {
+            expect((parse({ data: value }) as any).data).toBe(value);
+            expect((parse({ data: { not: value } }) as any).data.not).toBe(value);
+            expect((parse({ NOT: { data: value } }) as any).NOT.data).toBe(value);
         });
     });
 

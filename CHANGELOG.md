@@ -6,27 +6,67 @@ All notable changes to this project will be documented in this file.
 
 ---
 
-## [Unreleased]
+## [2.0.0-dev.12] - 2026-12-31
 
 ### Fixed
 
 - `order` with more than one field in the same object, such as `{ name: "asc", balance: "desc" }`, now sorts by all of them, in the order of the keys, instead of throwing `INVALID_DATA`. This also applies to the fields of a relation and to the `order` of `relationsOptions`
 - Saving a record loaded with nested relations, such as `{ posts: { tags: true } }`, no longer fails because of the relations inside the related records. Only the scalar fields of a related record are written, and its own relations are left out, like a relation that isn't configured. The relation still needs `fkThere` when the related record carries its FK
+- With a Prisma Client created with `$extends`, `saveMany`, `deleteManyReturning` and the other methods that run more than one operation now run in a transaction again. Before, the extended client was mistaken for a transaction client, so when a record of `save([...])` failed, the previous ones stayed in the database
+- A class instance in the `where`, such as `Prisma.DbNull` or a `Uint8Array`, is no longer read as a plain object. Before, `{ meta: { not: Prisma.DbNull } }` or an empty `Uint8Array` became an empty filter, so it matched every record, even in `deleteMany` and `updateMany`. `Prisma.DbNull`, `Prisma.JsonNull` and `Prisma.AnyNull` are also accepted as a direct value, as a shorthand for `equals`
+- The types now accept a Prisma Client created with `$extends`
+- A transaction refused by the database in the `COMMIT`, such as a `SERIALIZABLE` conflict on PostgreSQL, now throws a `VSRepoAdapterError` with `TRANSACTION_CONFLICT`. Before, the raw error of the driver was thrown, so a retry based on the code never ran
+- `query()` now reports what the database refused, such as `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` or `TABLE_OR_COLUMN_NOT_FOUND`, instead of `INVALID_QUERY` for every failure. `INVALID_QUERY` is now used when no other code applies, such as in a syntax error
+- A `CHECK` violation is now `CHECK_VIOLATION`, instead of `UNKNOWN` or, on SQL Server, `FOREIGN_KEY_VIOLATION`. This includes the `P2004` that Prisma 7.11 will use for it, which was mapped to `CONSTRAINT_VIOLATION`
+- Connection, credentials, timeout and lock errors that came as `UNKNOWN`, mostly on MySQL and SQL Server, now have their own code
+- Saving a record loaded with a relation whose FK is also the primary key of the related entity (`pk` and `fkThere` with the same field) no longer fails. The related record is now found by it, instead of being taken for a new one. In a to-many relation with `onUpdate: "set"`, it is also no longer deleted and created again
+- `createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` now leave out the relations that aren't configured and the fields that the model doesn't have, like the other write methods, instead of failing
+- A scalar field with a name such as `constructor` or `toString` is no longer taken for a relation in the writes
+- `findOne` and `findOneOrThrow` now ignore `pagination.limit`, which failed with any value other than `1` and `-1`. With `-1`, they return the first record instead of the last one: to read the last, invert the `order`
+- A payload with the object of a relation and the scalar FK of another one, such as `{ category: {...}, supplierId: 7 }`, no longer fails when both relations are configured with `fkHere`. The FK is sent as a `connect`, or as a `disconnect` when it is `null`. This is what a record loaded with only one of its relations looks like when it is saved
+- A primary key that isn't an `Int` or a `BigInt`, such as a `String` with or without `uuid()`, is now sent together with an `fkHere` relation, since Prisma only refuses an autoincrement one. Before, the write threw `INVALID_DATA`. With `allowOmitPk: true`, the primary key was dropped: `save` failed when it had no default, and otherwise stored a record that didn't exist yet under another id. `allowOmitPk` no longer changes anything for these primary keys, unless they are also the `fkHere` of a relation
 
 ### Changed
 
 - Prisma's nested write syntax inside a related object, such as `posts: [{ title: "A", tags: { create: [...] } }]`, which was undocumented and not covered by the types, is now left out of the write instead of being sent to Prisma
+- `Prisma7ClientLike` now requires `$connect` instead of `$on`, which is also how a root client is told apart from a transaction client. This only affects those who pass a hand-written client, such as a mock
+- **`vsrepo` peer dependency bumped to `^3.0.0-dev.16`**
+- **BREAKING:** The minimum Node.js version is now **22.12** (it was 22)
 
-## [Unreleased] (Português)
+### Documentation
+
+- Documented that composite primary keys (`@@id([a, b])`) are not supported
+
+## [2.0.0-dev.12] - 2026-12-31 (Português)
 
 ### Corrigido
 
 - `order` com mais de um campo no mesmo objeto, como `{ name: "asc", balance: "desc" }`, agora ordena por todos eles, na ordem das chaves, em vez de lançar `INVALID_DATA`. Isso também vale para os campos de uma relation e para o `order` do `relationsOptions`
 - Salvar um registro carregado com relations aninhadas, como `{ posts: { tags: true } }`, não falha mais por causa das relations dentro dos registros relacionados. Só os campos escalares de um relacionado são escritos, e as relations dele ficam de fora, como uma relation não configurada. A relation ainda precisa do `fkThere` quando o relacionado traz a FK dele
+- Com um Prisma Client criado com `$extends`, `saveMany`, `deleteManyReturning` e os outros métodos que rodam mais de uma operação voltam a rodar em uma transaction. Antes, o client estendido era confundido com um transaction client, então, quando um registro do `save([...])` falhava, os anteriores ficavam gravados
+- Uma instância de classe no `where`, como `Prisma.DbNull` ou um `Uint8Array`, não é mais lida como um objeto comum. Antes, `{ meta: { not: Prisma.DbNull } }` ou um `Uint8Array` vazio viravam um filtro vazio, que batia com todos os registros, até no `deleteMany` e no `updateMany`. `Prisma.DbNull`, `Prisma.JsonNull` e `Prisma.AnyNull` também são aceitos como valor direto, como atalho de `equals`
+- Os tipos agora aceitam um Prisma Client criado com `$extends`
+- Uma transaction recusada pelo banco no `COMMIT`, como um conflito de `SERIALIZABLE` no PostgreSQL, agora lança um `VSRepoAdapterError` com `TRANSACTION_CONFLICT`. Antes, o erro cru do driver era lançado, então um retry baseado no código nunca rodava
+- O `query()` agora informa o que o banco recusou, como `UNIQUE_CONSTRAINT_VIOLATION`, `FOREIGN_KEY_VIOLATION` ou `TABLE_OR_COLUMN_NOT_FOUND`, em vez de `INVALID_QUERY` para toda falha. O `INVALID_QUERY` agora é usado quando nenhum outro código se aplica, como num erro de sintaxe
+- Uma violação de `CHECK` agora é `CHECK_VIOLATION`, em vez de `UNKNOWN` ou, no SQL Server, `FOREIGN_KEY_VIOLATION`. Isso inclui o `P2004` que o Prisma 7.11 vai usar para ela, que era mapeado para `CONSTRAINT_VIOLATION`
+- Erros de conexão, credenciais, timeout e lock que vinham como `UNKNOWN`, principalmente no MySQL e no SQL Server, agora têm um código próprio
+- Salvar um registro carregado com uma relation cuja FK também é a primary key da entidade relacionada (`pk` e `fkThere` com o mesmo campo) não falha mais. O relacionado agora é encontrado por ela, em vez de ser tratado como novo. Numa relation to-many com `onUpdate: "set"`, ele também não é mais apagado e criado de novo
+- `createMany`, `createManyReturning`, `updateMany` e `updateManyReturning` agora descartam as relations que não estão configuradas e os campos que o model não tem, como os outros métodos de escrita, em vez de falhar
+- Um campo escalar com um nome como `constructor` ou `toString` não é mais tratado como relation nas escritas
+- `findOne` e `findOneOrThrow` agora ignoram o `pagination.limit`, que falhava com qualquer valor diferente de `1` e `-1`. Com `-1`, eles retornam o primeiro registro em vez do último: para ler o último, inverta o `order`
+- Um payload com o objeto de uma relation e a FK escalar de outra, como `{ category: {...}, supplierId: 7 }`, não falha mais quando as duas relations estão configuradas com `fkHere`. A FK é enviada como um `connect`, ou como um `disconnect` quando é `null`. É assim que fica um registro carregado com só uma das relations quando ele é salvo
+- Uma primary key que não é `Int` nem `BigInt`, como uma `String` com ou sem `uuid()`, agora é enviada junto de uma relation com `fkHere`, já que o Prisma só recusa uma autoincrement. Antes, a escrita lançava `INVALID_DATA`. Com `allowOmitPk: true`, a primary key era removida: o `save` falhava quando ela não tinha default e, quando tinha, gravava com outro id um registro que ainda não existia. O `allowOmitPk` não muda mais nada pra essas primary keys, a menos que elas também sejam o `fkHere` de uma relation
 
 ### Alterado
 
 - A sintaxe de nested write do Prisma dentro de um objeto relacionado, como `posts: [{ title: "A", tags: { create: [...] } }]`, que não era documentada nem coberta pelos tipos, agora fica fora da escrita em vez de ser enviada ao Prisma
+- `Prisma7ClientLike` agora exige o `$connect` em vez do `$on`, que também é como um client raiz é diferenciado de um transaction client. Isso só afeta quem passa um client escrito à mão, como um mock
+- **Peer dependency `vsrepo` elevada para `^3.0.0-dev.16`**
+- **BREAKING:** A versão mínima do Node.js agora é a **22.12** (era a 22)
+
+### Documentação
+
+- Documentado que primary keys compostas (`@@id([a, b])`) não são suportadas
 
 ## [2.0.0-dev.11] - 2026-12-26
 

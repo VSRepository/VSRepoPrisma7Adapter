@@ -84,9 +84,13 @@ type ToOneOptions<K> = {
      * Prisma doesn't accept the scalar FK next to the relation object, so when
      * the relation is in the payload the adapter drops this field from
      * `create` and `update`. For the same reason it also can't keep the
-     * entity's primary key: if the payload has one, the write throws
-     * `INVALID_DATA` unless `allowOmitPk` is enabled (see
-     * `Prisma7AdapterConfig.allowOmitPk`).
+     * entity's primary key when it is an `Int` or a `BigInt`, or this same
+     * field: if the payload has one, the write throws `INVALID_DATA` unless
+     * `allowOmitPk` is enabled (see `Prisma7AdapterConfig.allowOmitPk`).
+     *
+     * When the payload has the object of another `fkHere` relation, but only
+     * this field for this one, the adapter sends it as a `connect` by the `pk`
+     * of the relation, which has to be the field that the FK references.
      */
     fkHere?: (KeysOfType<K, Primitive> & string) | (string & {});
     /**

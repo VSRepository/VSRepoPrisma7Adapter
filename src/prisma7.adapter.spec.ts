@@ -82,9 +82,9 @@ const ownerRelationsConfig = {
 };
 
 /**
- * Builds the adapter on top of a fake Prisma Client: the root client exposes `$on`
+ * Builds the adapter on top of a fake Prisma Client: the root client exposes `$connect`
  * (like the real one) and a `$transaction` that hands `tx` (which does NOT expose
- * `$on`, like Prisma's interactive transaction client) to the callback.
+ * `$connect`, like Prisma's interactive transaction client) to the callback.
  */
 function setup(config: Record<string, unknown> = {}, prismaOverrides: Record<string, unknown> = {}) {
     const user = createDelegate();
@@ -93,7 +93,7 @@ function setup(config: Record<string, unknown> = {}, prismaOverrides: Record<str
 
     const prisma: any = {
         user,
-        $on: vi.fn(),
+        $connect: vi.fn(),
         $executeRaw: vi.fn(),
         $executeRawUnsafe: vi.fn(),
         $queryRaw: vi.fn(),
@@ -270,6 +270,28 @@ describe("VSRepoPrisma7Adapter", () => {
         });
     });
 
+    describe("fields that aren't written by the *Many methods", () => {
+        it.each([
+            ["with no relation configured", undefined],
+            ["with another relation configured", { address: relationsConfig.address }],
+        ])("should leave out an unconfigured relation and unknown fields, %s", async (_, relations) => {
+            const { adapter, user } = setup({ relations });
+            user.createMany!.mockResolvedValue({ count: 1 });
+            user.updateMany!.mockResolvedValue({ count: 1 });
+            const obj = { name: "Jane", posts: [{ title: "A" }], unknown: 1 };
+
+            await adapter.createMany([obj]);
+            await adapter.createManyReturning([obj]);
+            await adapter.updateMany({ id: "1" }, obj);
+            await adapter.updateManyReturning({ id: "1" }, obj);
+
+            expect(user.createMany!.mock.calls[0]![0].data).toEqual([{ name: "Jane" }]);
+            expect(user.createManyAndReturn!.mock.calls[0]![0].data).toEqual([{ name: "Jane" }]);
+            expect(user.updateMany!.mock.calls[0]![0].data).toEqual({ name: "Jane" });
+            expect(user.updateManyAndReturn!.mock.calls[0]![0].data).toEqual({ name: "Jane" });
+        });
+    });
+
     describe("findOne / findOneOrThrow / findMany", () => {
         it("should call findFirst with the parsed where and return the result", async () => {
             const { adapter, user } = setup();
@@ -298,6 +320,22 @@ describe("VSRepoPrisma7Adapter", () => {
 
             expect(result).toEqual({ id: "1" });
             expect(user.findFirstOrThrow).toHaveBeenCalledWith({ where: { id: "1" } });
+        });
+
+        it.each([5, 1, 0, -1])("should never send take to findFirst, with pagination.limit %i", async limit => {
+            const { adapter, user } = setup();
+            const options = { order: { name: "asc" }, pagination: { limit, offset: 2 } } as const;
+
+            await adapter.findOne({ age: 1 }, options);
+            await adapter.findOneOrThrow({ age: 1 }, options);
+
+            const arg = { where: { age: 1 }, orderBy: { name: "asc" }, skip: 2 };
+            expect(user.findFirst!.mock.calls[0]![0]).toStrictEqual({ ...arg, select: undefined, include: undefined });
+            expect(user.findFirstOrThrow!.mock.calls[0]![0]).toStrictEqual({
+                ...arg,
+                select: undefined,
+                include: undefined,
+            });
         });
 
         it("should map a P2025 error from findOneOrThrow to NOT_FOUND", async () => {
@@ -626,6 +664,21 @@ describe("VSRepoPrisma7Adapter", () => {
                 });
             });
 
+            it("should send a pk whose type doesn't allow an autoincrement, without allowOmitPk", async () => {
+                const user = createDelegate();
+                user.fields = { ...user.fields, id: { typeName: "String" } } as any;
+                user.upsert!.mockResolvedValue({});
+                const { adapter } = setup({ relations: ownerRelationsConfig }, { user });
+
+                await adapter.save(payload);
+
+                expect(user.upsert).toHaveBeenCalledWith({
+                    where: { id: "1" },
+                    create: expect.objectContaining({ id: "1", name: "John" }),
+                    update: { name: "John", address: { connect: { id: "10" } } },
+                });
+            });
+
             it("should use allowOmitPk from the global config when the adapter config doesn't set it", async () => {
                 VSRepoPrisma7Adapter.setGlobalConfig({ allowOmitPk: true });
                 const { adapter, user } = setup({ relations: ownerRelationsConfig });
@@ -729,7 +782,7 @@ describe("VSRepoPrisma7Adapter", () => {
             const { adapter, prisma, tx, txUser } = setup();
             const otherRoot: any = {
                 user: createDelegate(),
-                $on: vi.fn(),
+                $connect: vi.fn(),
                 $transaction: vi.fn(async (fn: any) => fn(tx)),
             };
             txUser.create!.mockResolvedValue({ id: "1" });
@@ -1492,7 +1545,7 @@ describe("VSRepoPrisma7Adapter", () => {
     });
 
     describe("nested transactions", () => {
-        /** Transaction client that, like Prisma's real one, has `$transaction` at runtime but no `$on`. */
+        /** Transaction client that, like Prisma's real one, has `$transaction` at runtime but no `$connect`. */
         function nestedTx() {
             const inner: any = { user: createDelegate() };
             const tx: any = { user: createDelegate(), $transaction: vi.fn(async (fn: any) => fn(inner)) };
@@ -1528,7 +1581,7 @@ describe("VSRepoPrisma7Adapter", () => {
 
         it("should open a regular transaction, with its options, when db is a root client", async () => {
             const { adapter, prisma, tx } = setup();
-            const otherRoot: any = { $on: vi.fn(), $transaction: vi.fn(async (fn: any) => fn(tx)) };
+            const otherRoot: any = { $connect: vi.fn(), $transaction: vi.fn(async (fn: any) => fn(tx)) };
             const fn = vi.fn().mockResolvedValue(undefined);
 
             await adapter.runInTransaction(fn, { db: otherRoot, timeoutMs: 1000 });

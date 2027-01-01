@@ -4,6 +4,7 @@ import { PlainObject } from "../types/plain-object.type.js";
 import { PrismaProvider } from "../types/prisma-provider.type.js";
 import { escapeLikePattern } from "../utils/escape-like-pattern.util.js";
 import { isPlainObject } from "../validators/is-plain-object.validator.js";
+import { isPrismaNull } from "../validators/is-prisma-null.validator.js";
 
 const SCALAR_OPERATORS = new Set([
     "equals",
@@ -154,7 +155,8 @@ function parseFieldValue(
 
     // Dois operadores iguais no mesmo campo (ex: `between` e `gte`) não cabem no mesmo objeto.
     const setOp = (op: string, operand: unknown): void => {
-        if (op in result) extras.push({ [field]: { [op]: operand, ...(ignoreCase && { mode: "insensitive" }) } });
+        if (Object.hasOwn(result, op))
+            extras.push({ [field]: { [op]: operand, ...(ignoreCase && { mode: "insensitive" }) } });
         else result[op] = operand;
     };
 
@@ -342,6 +344,12 @@ export function parsePrismaWhere<T>(
             }
 
             default: {
+                // O Prisma só aceita esses valores dentro de um operador
+                if (isPrismaNull(value)) {
+                    result[key] = { equals: value };
+                    break;
+                }
+
                 const parsed = parseFieldValue(key, value, provider, escapeLikeWildcards, extras);
 
                 // Um campo sem operadores não filtra nada, ou só filtra pelo que foi para `extras`

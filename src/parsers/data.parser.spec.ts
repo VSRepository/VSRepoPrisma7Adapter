@@ -823,6 +823,128 @@ describe("parsePrismaWriteData", () => {
         });
     });
 
+    describe("shared primary key (fkThere is the pk of the related entity)", () => {
+        const known = new Set(["id", "name", "passport", "passports"]);
+        const parseShared = (obj: object, relation: object) =>
+            parsePrismaWriteData(obj, "id", known, relation as AdapterRelations<any>);
+
+        it("should find the related record by its pk on update, and leave it out of the written fields", () => {
+            const passport = { personId: 1, number: "A" };
+
+            expect(
+                parseShared({ passport }, { passport: { mode: "oto", pk: "personId", fkThere: "personId" } }),
+            ).toEqual({
+                create: { passport: { create: { number: "A" } } },
+                update: { passport: { connectOrCreate: { where: { personId: 1 }, create: { number: "A" } } } },
+            });
+        });
+
+        it("should respect the 'upsert' strategy", () => {
+            const { update } = parseShared(
+                { passport: { personId: 1, number: "A" } },
+                { passport: { mode: "oto", pk: "personId", fkThere: "personId", onUpdate: "upsert" } },
+            );
+
+            expect(update).toEqual({
+                passport: {
+                    upsert: { where: { personId: 1 }, create: { number: "A" }, update: { number: "A" } },
+                },
+            });
+        });
+
+        it("should keep the related records of a to-many relation with the 'set' strategy", () => {
+            expect(
+                parseShared(
+                    { passports: [{ personId: 1, number: "A" }] },
+                    { passports: { mode: "otm", pk: "personId", fkThere: "personId", onUpdate: "set" } },
+                ),
+            ).toEqual({
+                create: { passports: { create: [{ number: "A" }] } },
+                update: {
+                    passports: {
+                        deleteMany: { personId: { notIn: [1] } },
+                        create: [],
+                        upsert: [{ where: { personId: 1 }, create: { number: "A" }, update: { number: "A" } }],
+                    },
+                },
+            });
+        });
+    });
+
+    it("should not take a scalar field named after a member of Object.prototype for a relation", () => {
+        const obj = { constructor: "Fiat", toString: "text" };
+
+        expect(
+            parsePrismaWriteData(obj, "id", new Set(["constructor", "toString"]), {
+                wheels: { mode: "otm", pk: "id" },
+            } as AdapterRelations<any>),
+        ).toEqual({ create: obj, update: obj });
+    });
+
+    describe("scalar FK of a relation next to the object of another one", () => {
+        const known = new Set(["id", "name", "categoryId", "category", "supplierId", "supplier", "tags"]);
+        const config = {
+            category: { mode: "mto", pk: "id", fkHere: "categoryId" },
+            supplier: { mode: "mto", pk: "code", fkHere: "supplierId", onDisconnect: "delete" },
+            tags: { mode: "mtm", pk: "id" },
+        };
+        const parseProduct = (obj: object, relationsConfig: object = config, pkName = "id") =>
+            parsePrismaWriteData(obj, pkName, known, relationsConfig as AdapterRelations<any>, true, true);
+        const category = { id: 1, name: "c" };
+        const createCategory = { connectOrCreate: { where: { id: 1 }, create: category } };
+        const updateCategory = { connect: { id: 1 } };
+
+        it("should send the scalar FK as a connect by the pk of its relation", () => {
+            expect(parseProduct({ id: 9, name: "p", categoryId: 1, category, supplierId: 7 })).toEqual({
+                create: { name: "p", category: createCategory, supplier: { connect: { code: 7 } } },
+                update: { name: "p", category: updateCategory, supplier: { connect: { code: 7 } } },
+            });
+        });
+
+        it("should only disconnect a null FK, never delete, and leave it out of the create", () => {
+            expect(parseProduct({ category, supplierId: null })).toEqual({
+                create: { category: createCategory },
+                update: { category: updateCategory, supplier: { disconnect: true } },
+            });
+        });
+
+        it("should also do it when the object of the other relation is null", () => {
+            expect(parseProduct({ category: null, supplierId: 7 })).toEqual({
+                create: { supplier: { connect: { code: 7 } } },
+                update: { category: { disconnect: true }, supplier: { connect: { code: 7 } } },
+            });
+        });
+
+        it("should prefer the object of the relation over its scalar FK", () => {
+            const { update } = parseProduct({ category, categoryId: 5, supplier: { code: 7 }, supplierId: 8 });
+
+            expect(update).toEqual({ category: updateCategory, supplier: { connect: { code: 7 } } });
+        });
+
+        it("should keep the scalar FKs when there is no object of an fkHere relation", () => {
+            const obj = { name: "p", categoryId: 1, supplierId: null };
+
+            expect(parseProduct(obj)).toEqual({ create: obj, update: obj });
+            expect(parseProduct({ ...obj, tags: [] }).update).toMatchObject(obj);
+        });
+
+        it("should ignore an undefined FK", () => {
+            expect(parseProduct({ category, supplierId: undefined }).update).toEqual({ category: updateCategory });
+        });
+
+        it("should keep the FK of a relation that isn't configured", () => {
+            const { update } = parseProduct({ category, supplierId: 7 }, { category: config.category });
+
+            expect(update).toEqual({ category: updateCategory, supplierId: 7 });
+        });
+
+        it("should keep treating an FK that is the primary key as the primary key", () => {
+            expect(parseProduct({ category, supplierId: 7 }, config, "supplierId").update).toEqual({
+                category: updateCategory,
+            });
+        });
+    });
+
     describe("fkHere (FK in the entity itself)", () => {
         const user = { email: "a@a.com", name: "A" };
 
@@ -950,6 +1072,45 @@ describe("parsePrismaWriteData", () => {
 
                 expect(result.create.user.connectOrCreate.where).toEqual({ id: "1" });
                 expect(result.create.user.connectOrCreate.create).toHaveProperty("id", "1");
+            });
+
+            describe("when its type doesn't allow an autoincrement", () => {
+                const parseTyped = (obj: object, relationsConfig = config, allowOmitPk = false, pkName = "id") =>
+                    parsePrismaWriteData(
+                        obj,
+                        pkName,
+                        new Set(["id", "street", "userId", "user", "groupId", "group"]),
+                        relationsConfig,
+                        false,
+                        allowOmitPk,
+                        undefined,
+                        undefined,
+                        false,
+                    );
+
+                it.each([false, true])("should send the pk next to the relation (allowOmitPk: %s)", allowOmitPk => {
+                    expect(parseTyped(payload, config, allowOmitPk)).toEqual({
+                        create: {
+                            id: "114",
+                            street: "Rua A",
+                            user: { connectOrCreate: { where: { id: "1" }, create: { id: "1", ...user } } },
+                        },
+                        update: { id: "114", street: "Rua A", user: { connect: { id: "1" } } },
+                    });
+                });
+
+                it("should still refuse, or drop, a pk that is the FK of a relation", () => {
+                    const shared = relations({ user: ownerRel("userId"), group: ownerRel("groupId") });
+                    const obj = { groupId: "2", street: "Rua A", user };
+
+                    expect(() => parseTyped(obj, shared, false, "groupId")).toThrow(
+                        expect.objectContaining({ code: AdapterErrorCode.INVALID_DATA }),
+                    );
+                    expect(parseTyped(obj, shared, true, "groupId").update).toEqual({
+                        street: "Rua A",
+                        user: { create: user },
+                    });
+                });
             });
 
             it("should not mutate the original payload", () => {

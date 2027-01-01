@@ -24,6 +24,7 @@
 - [Installation](#installation)
 - [Basic usage](#basic-usage)
 - [Constructor config](#constructor-config)
+    - [Composite primary keys](#composite-primary-keys)
 - [Global config](#global-config)
 - [Relations](#relations)
     - [The two `relations`](#the-two-relations)
@@ -110,6 +111,7 @@ At construction, the adapter checks the Prisma Client and the model, and resolve
 - a `null`/`undefined` client throws a `VSRepoAdapterError` (code `MISSING_DB_CLIENT`);
 - a `modelName` with no matching delegate on the client (`prisma.<modelName>`) throws `MODEL_NOT_FOUND`;
 - a `pkName` that isn't a scalar field of the model (`prisma.<modelName>.fields`) throws `FIELD_NOT_FOUND`, and the message lists the fields it found. A delegate with no `fields` metadata at all (i.e. not a Prisma 7 generated client) throws `MODEL_NOT_FOUND`;
+- a composite primary key (`@@id([a, b])`) **is not supported, and it isn't detected** — see [Composite primary keys](#composite-primary-keys);
 - the provider comes from `provider` when set; otherwise it's detected from the generated client (`_engineConfig.activeProvider`, falling back to the driver adapter's `provider`). If it can't be detected, construction throws `NOT_SUPPORTED` — set `provider` explicitly in that case (one of `postgresql`, `cockroachdb`, `mysql`, `sqlite`, `sqlserver`).
 
 By default, `%` and `_` are `LIKE` wildcards in the value of `contains`, `startsWith` and `endsWith`, because Prisma doesn't escape them: `contains: "100%"` also finds "1000". With `escapeLikeWildcards: true`, they are escaped and compared literally, and so is the escape character itself, `\`. On SQL Server, the escape uses brackets, so `[` is escaped instead of `\`. On SQLite, construction throws `NOT_SUPPORTED` with it on.
@@ -117,6 +119,24 @@ By default, `%` and `_` are `LIKE` wildcards in the value of `contains`, `starts
 The other fields (`relations`, `logLevel`, `allowOmitPk`, `contextName`) are checked by TypeScript only, not at runtime.
 
 `contextName` selects the [global config](#global-config) and is the default `contextName` of the repository (see [Contexts](https://github.com/VSRepository/VSRepository/blob/main/docs/base-methods.md#contexts)). A model is identified by its name in the Prisma schema (`User`, for `prisma.user`), so two databases that have a model with the same name need different contexts.
+
+### Composite primary keys
+
+The adapter **doesn't support** models with a composite primary key (`@@id([a, b])`). `pkName` takes a single field, which has to identify a record by itself.
+
+Don't pass one of the fields of the composite key as `pkName`: the construction doesn't reject it, since the Prisma Client doesn't expose that information at runtime, and the methods that select the records by `pkName` would reach the wrong ones.
+
+To use the adapter with one of these models, give it a primary key of its own and keep the combination unique:
+
+```prisma
+model Membership {
+  id      Int @id @default(autoincrement())
+  userId  Int
+  groupId Int
+
+  @@unique([userId, groupId])
+}
+```
 
 ## Global config
 
@@ -262,20 +282,45 @@ relations: { user: { mode: "oto", pk: "id", fkHere: "userId" } }
 - **`fkThere`** — name of the FK that lives in the **related** entity. A related object loaded with `get`/`find` usually carries it (`address: { id, street, userId }`), but the relation already sets it, and Prisma doesn't accept it inside the nested write. The adapter strips it from the related payload(s) before building the write.
 - **`fkHere`** — name of the FK that lives in **this** entity. Prisma doesn't accept the scalar FK together with the relation object, so when the relation field is in the payload the adapter drops this field from `create` and `update`. A payload that carries only the scalar FK (and no relation object) is left as it is.
 
+**Models with more than one FK.** Prisma also doesn't accept the object of a relation next to the scalar FK of **another** one. That is what happens when you load a product with its `category` and save it: it carries the `category` object and `supplierId`. Configure the `fkHere` of both relations, and the adapter sends the FK as a `connect` (or a `disconnect`, when it is `null`):
+
+```typescript
+// ProductRepository, with allowOmitPk: true (see the next section)
+relations: {
+    category: { mode: "mto", pk: "id", fkHere: "categoryId" },
+    supplier: { mode: "mto", pk: "id", fkHere: "supplierId" },
+}
+
+const product = await productRepository.getOrThrow(1, { relations: { category: true } });
+
+product.name = "New name";
+
+await productRepository.save(product); // supplierId: 7 becomes supplier: { connect: { id: 7 } }
+```
+
+- If the relation of the other FK is **not** configured, Prisma rejects the write (`INVALID_DATA`), since the adapter can't know which relation the FK belongs to.
+- The `pk` of the relation has to be the field that the FK references (the `references` of `@relation`), since `connect` looks the record up by it.
+- With `connect`, an FK that points to a record that doesn't exist throws `NOT_FOUND`, not `FOREIGN_KEY_VIOLATION`.
+
 `fkHere` has one more consequence, for the primary key — read the next section.
 
 #### `allowOmitPk`
 
 `allowOmitPk` is an adapter option (it can also be set in the [global config](#global-config)), but it only matters for relations configured with `fkHere`.
 
-**The problem.** Take an `Address` loaded together with its `user` (`relations: { user: true }`) and sent back to `save`. The payload has the primary key (`id`) **and** a relation that holds its FK in the entity itself. Once the relation object is there, Prisma won't take the scalar FK nor the primary key (`Unknown argument 'id'`), so the adapter can't send everything.
+**The problem.** Take an `Address` loaded together with its `user` (`relations: { user: true }`) and sent back to `save`. The payload has the primary key (`id`) **and** a relation that holds its FK in the entity itself. Once the relation object is there, Prisma won't take the scalar FK nor an autoincrement primary key (`Unknown argument 'id'`), so the adapter can't send everything.
 
-**What the adapter does:**
+**Which primary keys are affected.** Only these two; one of any other type, such as `String` (with or without `uuid()`/`cuid()`), is always sent, and `allowOmitPk` changes nothing for it:
+
+- **`Int` or `BigInt`**, even when your application assigns the ids: Prisma doesn't tell at runtime whether the field has `autoincrement()`, only its type.
+- **A primary key that is also the FK of a relation** (its `fkHere`). Configure that relation: otherwise the adapter sends the primary key, and Prisma rejects it.
+
+**What the adapter does with them:**
 
 - **`allowOmitPk: false`** (default) — throws a `VSRepoAdapterError` (`INVALID_DATA`) **before** touching the database, explaining what to do. Payloads without a primary key (e.g. a plain `create`), or without the relation object, are not affected.
 - **`allowOmitPk: true`** — drops the primary key from `create` and `update`. Records that already exist are still found through `where: { id }`, so **updates work normally**. The catch is the `create` branch of `save`: if the record doesn't exist yet, it is created with a **database-generated primary key, not the one you sent**.
 
-**When to turn it on.** Only if you really need it, and only if it's not your application that manages the ids — i.e. the database generates them (`autoincrement`, `uuid()`/`cuid()` defaults, sequences...). If your application assigns the ids, keep it **off**: a record that doesn't exist would silently be stored under a different id.
+**When to turn it on.** Only if you really need it, and only if it's not your application that manages the ids — i.e. the database generates them (`autoincrement`, sequences...). If your application assigns the ids, keep it **off**: a record that doesn't exist would be stored under a different id.
 
 **Ways around it, without `allowOmitPk`:**
 
@@ -420,7 +465,7 @@ const mostExpensive = await productRepository.max("price");
 
 ## `createMany`/`createManyReturning`/`updateMany`/`updateManyReturning` don't support nested writes
 
-`createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` (regardless of its value), the adapter throws a `VSRepoAdapterError` naming the offending field.
+`createMany`, `createManyReturning`, `updateMany` and `updateManyReturning` only accept scalar fields in their `data`. If your payload includes a field configured in `relations` with any value other than `undefined`, the adapter throws a `VSRepoAdapterError` naming the offending field. A relation that isn't configured is left out, as in the other write methods.
 
 > Note on return order: `createManyReturning` doesn't guarantee the returned records follow the order of the input payload (`objs`). Without `select`/`relations` it is a single `createManyAndReturn` call; with them, the result comes from a second `findMany` (re-querying the inserted rows by primary key, inside a transaction). Either way, don't rely on the order matching the input.
 
@@ -456,7 +501,7 @@ The `where` of a relation (`relationsOptions`) is checked the same way as the to
 - Most methods (single, one-call Prisma operations) simply run directly on `options?.db`: hand them a transaction client and the call participates in that transaction, starting nothing new.
 - `saveMany` and `deleteManyReturning` — and `updateManyReturning`/`createManyReturning`/the atomic `*ManyReturning` methods when you pass `select` or `relations` — need to run **more than one** Prisma operation atomically (`saveMany` saves each record individually; `updateManyReturning`/`createManyReturning`/the atomic `*ManyReturning` methods do an `updateManyAndReturn`/`createManyAndReturn` + `findMany`; `deleteManyReturning` does a `findMany` + `deleteMany`), so they go through `runTransactional`. Without `select`/`relations`, `updateManyReturning`/`createManyReturning`/the atomic `*ManyReturning` methods are a single Prisma call. If `options.db` is already an active transaction client, it's reused — no save point is started (see [Nested transactions](#nested-transactions) if you need one); otherwise, a new transaction is created (on `options.db` if provided, or on the root client otherwise).
 
-A transaction client is told apart from the root `PrismaClient` by the `$on` method: Prisma's root client exposes it (for event listeners), the interactive transaction client doesn't. This is what `Prisma7ClientLike`/`Prisma7OrmTypes` encode in their types.
+A transaction client is told apart from the root `PrismaClient` by the `$connect` method: Prisma's root client exposes it, also when it was created with `$extends`, and the interactive transaction client doesn't. This is what `Prisma7ClientLike`/`Prisma7OrmTypes` encode in their types.
 
 ```typescript
 await userRepository.transaction(async tx => {
@@ -495,6 +540,7 @@ await userRepository.transaction(async tx => {
 
 - If the nested callback throws, only its writes are rolled back. The outer transaction stays open and usable; if you let the error go up, the outer one rolls back too.
 - If the nested callback ends, its save point is released, but nothing is persisted until the outer transaction commits: if the outer one fails afterwards, the nested writes are rolled back with it.
+- The nested transaction ignores its own `isolationLevel`, `timeoutMs` and `maxWait`: it is part of the outer one, so it runs at the isolation level of the outer transaction and within its time limit. Set these [options](#transaction-options-and-maxwait) on the outermost transaction.
 - Nesting can go as deep as you need, and a `db` that is a root client simply opens a regular transaction.
 - The same applies to the static [`execInTransaction`](#starting-a-transaction-without-an-adapter-instance-execintransaction) when it receives a transaction client.
 - `saveMany`, `deleteManyReturning` and the other methods that [go through `runTransactional`](#transactions) reuse the transaction client they receive and don't open a save point of their own.
@@ -562,9 +608,9 @@ The adapter uses `VSLogger` (from `vsrepo`) internally: each operation logs a `D
 
 ## Requirements
 
-- `vsrepo` ^3.0.0-dev.14
+- `vsrepo` ^3.0.0-dev.16
 - `@prisma/client` ^7.10.1
-- Node.js `>=22`
+- Node.js `>=22.12`
 - A PostgreSQL, CockroachDB, MySQL, SQLite or SQL Server database (all covered by the integration tests)
 
 ## Contributing

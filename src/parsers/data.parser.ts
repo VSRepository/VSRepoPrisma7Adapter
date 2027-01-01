@@ -81,11 +81,12 @@ function parseToOneRelation(
         return disconnectStrategy === "delete" ? { update: { delete: true } } : { update: { disconnect: true } };
     }
 
+    // Read before the FK is left out: both are the same field when the related entity shares the primary key of this one
+    const pkValue = field[relation.pk];
+
     if (relation.fkThere !== undefined) {
         field = omitKey(field, relation.fkThere);
     }
-
-    const pkValue = field[relation.pk];
 
     if (pkValue === undefined) {
         return {
@@ -97,7 +98,8 @@ function parseToOneRelation(
     const where = { [relation.pk]: pkValue };
 
     return {
-        create: { connectOrCreate: { where, create: field } },
+        // With a shared primary key, a record that doesn't exist yet can't have a related one to connect to
+        create: relation.pk === relation.fkThere ? { create: field } : { connectOrCreate: { where, create: field } },
         update: resolveExistingToOneUpdate(updateStrategy, relation.pk, where, field),
     };
 }
@@ -107,16 +109,16 @@ function parseToManyRelation(
     relation: Relation<any, any, "otm" | "mtm">,
 ): { create: PlainObject; update: PlainObject } {
     const updateStrategy = relation.onUpdate ?? DEFAULT_TO_MANY_STRATEGY;
+    const omitFk = (item: PlainObject) => (relation.fkThere === undefined ? item : omitKey(item, relation.fkThere));
 
-    if (relation.fkThere !== undefined) {
-        field = field.map(f => omitKey(f, relation.fkThere!));
-    }
-
-    const { withPk, withoutPk } = splitByPk(field, relation.pk);
+    // Split before the FK is left out: it's the same field as the primary key when it is shared
+    const split = splitByPk(field, relation.pk);
+    const withPk = split.withPk;
+    const withoutPk = split.withoutPk.map(omitFk);
 
     const connectOrCreate = withPk.map(item => ({
         where: { [relation.pk]: item[relation.pk] },
-        create: item,
+        create: omitFk(item),
     }));
 
     const upsert =
@@ -124,11 +126,13 @@ function parseToManyRelation(
             ? undefined
             : withPk.map(item => ({
                   where: { [relation.pk]: item[relation.pk] },
-                  create: item,
-                  update: omitKey(item, relation.pk),
+                  create: omitFk(item),
+                  update: omitKey(omitFk(item), relation.pk),
               }));
 
-    const create = { create: withoutPk, connectOrCreate };
+    // With a shared primary key, a record that doesn't exist yet can't have related ones to connect to
+    const create =
+        relation.pk === relation.fkThere ? { create: field.map(omitFk) } : { create: withoutPk, connectOrCreate };
 
     if (updateStrategy === "add") {
         return {
@@ -153,9 +157,40 @@ function parseToManyRelation(
 }
 
 /**
+ * Replaces the scalar FKs of the configured `fkHere` relations with a `connect` (or a `disconnect`, when `null`) of the
+ * relation. Prisma doesn't accept a scalar FK next to the object of any relation that holds its FK in the same entity,
+ * even when they are different relations.
+ *
+ * Only for a payload that has such an object. The primary key and the relations that are in the payload are left alone.
+ */
+function connectScalarFks(
+    { create, update }: PrismaWriteData,
+    relations: PlainObject,
+    pkName: string,
+    omittedKeys: readonly string[],
+): void {
+    for (const [name, relation] of Object.entries(relations) as [string, Relation<any, any, "oto" | "mto">][]) {
+        const fk = relation.fkHere;
+
+        if (fk === undefined || fk === pkName || omittedKeys.includes(fk) || !Object.hasOwn(create, fk)) continue;
+
+        const value = create[fk];
+
+        delete create[fk];
+        delete update[fk];
+
+        // There is nothing to disconnect from a record that doesn't exist yet
+        if (value !== null) create[name] = { connect: { [relation.pk]: value } };
+        update[name] = value === null ? { disconnect: true } : { connect: { [relation.pk]: value } };
+    }
+}
+
+/**
  * @param relationKeys Scalar fields of the related model, by relation name. The related objects of a relation that
  * isn't in it are not filtered.
  * @param onNestedDrop Called with the fields left out of the related objects of a relation, when there are any.
+ * @param pkCanBeAutoincrement Whether the type of the primary key allows an autoincrement (see `canBeAutoincrement`).
+ * When it doesn't, Prisma takes the primary key next to an `fkHere` relation, so it is neither refused nor left out.
  */
 export function parsePrismaWriteData<T>(
     obj: PlainObject,
@@ -166,6 +201,7 @@ export function parsePrismaWriteData<T>(
     allowOmitPkWhenNeeded = false,
     relationKeys?: ReadonlyMap<string, ReadonlySet<string>>,
     onNestedDrop?: (relationName: string, fields: string[]) => void,
+    pkCanBeAutoincrement = true,
 ): PrismaWriteData {
     let create: PlainObject = {};
     let update: PlainObject = {};
@@ -179,7 +215,9 @@ export function parsePrismaWriteData<T>(
 
         if (field === undefined || !knownKeys.has(key)) continue;
 
-        const relation = (relations as PlainObject | undefined)?.[key] as Relation | undefined;
+        // `hasOwn`, since a scalar field can have the name of a member of `Object.prototype`, such as `constructor`
+        const relation =
+            relations && Object.hasOwn(relations, key) ? ((relations as PlainObject)[key] as Relation) : undefined;
 
         if (!relation) {
             create[key] = field;
@@ -217,14 +255,17 @@ export function parsePrismaWriteData<T>(
     }
 
     if (fkHereRelations.length) {
-        if (obj[pkName] !== undefined) {
+        // A primary key that is also the FK of a relation is refused next to the object of any of them, whatever its type
+        const pkIsFk = Object.values(relations as PlainObject).some(relation => relation?.fkHere === pkName);
+
+        if (obj[pkName] !== undefined && (pkCanBeAutoincrement || pkIsFk)) {
             if (!allowOmitPkWhenNeeded) {
                 const fields = fkHereRelations.map(name => `'${name}'`).join(", ");
 
                 throw new VSRepoAdapterError(
                     `Cannot send the primary key '${pkName}' together with the relation field(s) ${fields}: ` +
-                        `they hold their foreign key in this same entity, and Prisma rejects the primary key ` +
-                        `in a nested write of that kind ("Unknown argument"). ` +
+                        `they hold their foreign key in this same entity, and Prisma rejects an autoincrement primary key, ` +
+                        `or one that is also a foreign key, in a nested write of that kind ("Unknown argument"). ` +
                         `Either remove '${pkName}' from the payload, or set 'allowOmitPk: true' (in the adapter ` +
                         `config, or globally through 'setGlobalConfig') so the adapter drops it. Note that, with ` +
                         `'allowOmitPk', a record that doesn't exist yet is created with a database-generated ` +
@@ -241,6 +282,8 @@ export function parsePrismaWriteData<T>(
             create = omitKey(create, key);
             update = omitKey(update, key);
         }
+
+        connectScalarFks({ create, update }, relations as PlainObject, pkName, keysToOmit);
     }
 
     return { create, update };

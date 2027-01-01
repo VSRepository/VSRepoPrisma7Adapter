@@ -43,11 +43,31 @@ export function resolvePrismaModelName(prisma: unknown, modelName: string): stri
     return Object.keys(models).find(key => key.toLowerCase() === lower) ?? name;
 }
 
+/** Only these types take an `autoincrement()` or a `sequence()` in the Prisma schema. */
+const AUTOINCREMENT_TYPES: ReadonlySet<unknown> = new Set(["Int", "BigInt"]);
+
+/**
+ * Whether the type of a field allows an autoincrement. Prisma Client doesn't tell at runtime if the field has one, only
+ * its type (`delegate.fields[field].typeName`), so this is `true` for any integer, and also when the type isn't known.
+ */
+export function canBeAutoincrement(prisma: unknown, modelName: string, field: string): boolean {
+    const { fields } = (prisma as Record<string, { fields: Record<string, { typeName?: unknown } | undefined> }>)[
+        modelName
+    ]!;
+    const typeName = fields[field]?.typeName;
+
+    return typeof typeName !== "string" || AUTOINCREMENT_TYPES.has(typeName);
+}
+
 /** The part of the constructor's `relations` config (`AdapterRelations`) that tells the cardinality. */
 type ConfiguredRelations = Readonly<Record<string, { mode?: string } | undefined>>;
 
+/** `hasOwn`, since a field can have the name of a member of `Object.prototype`, such as `constructor`. */
+const configuredRelation = (relations: ConfiguredRelations | undefined, name: string) =>
+    relations && Object.hasOwn(relations, name) ? relations[name] : undefined;
+
 const configuredKind = (relations: ConfiguredRelations | undefined, name: string) => {
-    switch (relations?.[name]?.mode) {
+    switch (configuredRelation(relations, name)?.mode) {
         case "oto":
         case "mto":
             return "to-one";
@@ -107,7 +127,7 @@ export function describePrismaEntityFields(
         if (target) {
             relation.entityReference = field.type;
 
-            if (configuredRelations?.[field.name]) {
+            if (configuredRelation(configuredRelations, field.name)) {
                 relationKeys.set(field.name, new Set(scalarFieldsOf(target)));
             }
 
